@@ -47,7 +47,14 @@
 
   任一步失败脚本会自动回滚 `CHANGELOG.json`。
 
-## 三、自测命令（改动后至少跑相关项）
+## 三、提交推送前本地打包（主人 2026-12-30 规则）
+
+- **每次 commit + push 之前，先在本地把包打出来**：
+  `cd patcher/android && ./gradlew assembleDebug`（JDK 21 + Android SDK 35），构建成功才允许提交推送；
+  发版走 `tools/release.sh`（本身包含 payload / 游戏测试包 / Patcher App 的本地构建）。
+- 文档类小改也照做（构建约 8 秒）；构建失败就先修，不许带着构建失败推。
+
+## 四、自测命令（改动后至少跑相关项）
 
 ```bash
 bash patcher/core/test_version.sh      # CHANGELOG 解析 + 版本排序（36 断言）
@@ -61,13 +68,13 @@ python tools/gen_changelog_java.py --check
 Patcher App 构建：`cd patcher/android && ./gradlew assembleDebug`（JDK 21 + Android SDK 35）。
 模拟器：`emulator-5554`（1080×2340），可用 `adb` 安装/截图验证。
 
-## 四、红线
+## 五、红线
 
 - 不手改生成文件：`payload/*/.../ChangelogData.java`、`patcher/android/app/build/` 下产物。
 - 不把 `out/`、`compat/apks/`、各 `build/`、`.gradle/`、`local.properties`、`orca_ctx.json` 提交进仓库（见 `.gitignore`）。
 - 不在未跑相关自测、未实际验证（构建/模拟器/接口回显）的情况下宣称通过或成功。
 
-## 五、漏洞 → 属性测试（主人 2026-12-30 定下的规则）
+## 六、漏洞 → 属性测试（主人 2026-12-30 定下的规则）
 
 - **曾经修复过的每一个漏洞 / 缺陷都要转化为属性测试**（property-based：对一类输入断言不变量，
   而不只是回放那一个样本）。
