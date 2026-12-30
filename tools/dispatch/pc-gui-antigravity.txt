@@ -1,0 +1,45 @@
+【任务（antigravity UI 线）：CE2APK PC 桌面打包器 GUI（Java Swing，最终打成 Windows exe）】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+背景：主人要一个 Windows 桌面 exe：打开后「导入 APK → 体检/打补丁 → 导出 APK」，不要 .sh/命令行。方案：Java Swing + jpackage app-image 打 exe；codex 并行写核心引擎（PatcherEngine），你只写 GUI。
+
+## 只允许改/新建的文件（不要 commit/push；不要改引擎文件）
+- `tools/pc-gui/src/com/ce2apk/pc/Main.java`（GUI 入口 `public static void main`）
+- 可选 `tools/pc-gui/src/com/ce2apk/pc/UiTheme.java`（配色/组件小工具）
+- 编译检查用的临时 stub 放到 `out/`（被 ignore），不要入库。
+不要碰：tools/pc-gui/src/com/ce2apk/pc/PatcherEngine.java、DynBootBuilder.java、EngineCli.java（codex 正在写）、tools/m0/**、payload/**。
+
+## 引擎 API 契约（按此调用，签名固定）
+```java
+package com.ce2apk.pc;
+public final class PatcherEngine {
+    public interface Listener { void log(String line); void progress(int percent, String step); }
+    public static final class Inspect {
+        public boolean ok; public String code, message;
+        public String packageName, appName;   // appName 可为 null
+        public int minSdk; public String[] abis;
+        public boolean finalApplication;      // 目标 Application final（会自动去 final）
+        public boolean needsDynamicBoot;      // 有自定义 Application → 动态全量 Boot
+    }
+    public static Inspect inspect(java.io.File inApk);            // 快（同步，可放后台线程）
+    public static Inspect inspect(java.io.File inApk, Listener l);
+    public static final class Result { public boolean ok; public String code, message; public java.io.File outApk; }
+    public static Result patch(java.io.File inApk, java.io.File outApk, Listener l); // 全流程：去final/dynboot/注入/对齐/签名/自检
+}
+```
+
+## GUI 要求（Windows 中文界面，纯 Swing，零外部依赖）
+- 风格沿用 CE2APK 深色视觉：背景 #0B0F17、卡片 #161D2B、边框 #2A3447、主色 #38BDF8、成功 #10B981、危险 #EF4444、文字 #F1F5F9/#94A3B8；字体优先 "Microsoft YaHei UI"（日志/等宽用 Consolas）。
+- 窗口标题 `CE2APK PC 打包器`，约 880×660，居中，可缩放；顶部标题栏 + 版本（从 classpath 资源 `/pcres/version.txt` 读，读不到显示 `dev`）。
+- 区域 1「选择 APK」：按钮「选择 APK…」+ 拖拽 apk 到窗口（可选）+ 已选路径 label；选完自动后台 `inspect` 刷新「体检」区。
+- 区域 2「体检结果」：包名 / Application（无则显示「默认（无 android:name）」）/ minSdk / ABIs / 注入方式（静态 Bootstrap 或「动态 Boot（自动去 final）」）/ 结论标签（可打包=绿，不可打包=红 + code/message）；未知/失败状态显示清楚。
+- 区域 3「导出与打包」：「输出路径」输入框（默认 `<输入目录>\<原名>-patched.apk`，可改；另有「另存为…」JFileChooser）+ 大按钮「开始打包」+ 进度条 + 状态文字（「正在打补丁…」）。
+- 区域 4「日志」：只读 JTextArea（Consolas 12，深色底），自动滚动到最新；所有 `Listener.log` 逐行追加，`progress` 更新进度条与状态。
+- 交互：打包在后台线程（SwingWorker），期间禁用「选择 APK / 开始打包」；`Listener` 回调来自后台线程，必须 `SwingUtilities.invokeLater` 更新 UI；完成弹 JOptionPane（成功：显示输出路径 + 是否打开输出目录；失败：code/message），并在底部加一个「打开输出目录」按钮（Desktop.getDesktop().open(dir)，异常要知道提示）；窗口关闭退出。
+- 边界：选到非 .apk/坏文件、未选 APK 点打包、输出路径为空、输出文件已存在（覆盖前确认）都要有提示；`inspect` 或 `patch` 抛异常也要兜住弹错。
+- 中文文案；避免乱码（源码 UTF-8，编译带 -encoding UTF-8）。
+
+## 自测
+- 因为引擎文件此刻可能还没写完：在 `out/gui-stub/com/ce2apk/pc/PatcherEngine.java` 放一份符合契约的空壳 stub（仅用于编译验证，不入库），用 JDK21：
+  `/d/Program Files/Eclipse Adoptium/jdk-21.0.6.7-hotspot/bin/javac -encoding UTF-8 -d out/gui-classes out/gui-stub/com/ce2apk/pc/PatcherEngine.java tools/pc-gui/src/com/ce2apk/pc/*.java`
+  通过后（如果 codex 引擎已完成就直接用真引擎编译）可 `java -cp out/gui-classes com.ce2apk.pc.Main` 冒烟启动（启动即成功、构造窗口不抛异常即可）。
+- 报告：文件清单 + 编译命令与结果 + 界面结构/配色简要说明。

@@ -1,0 +1,60 @@
+【任务（codex 线）：CE2APK PC 图形打包器——Java 核心引擎（供 Windows exe GUI 调用）】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+背景：主人要「PC 的 exe：导入 APK → 打补丁 → 导出 APK」。方案：Java Swing GUI + jpackage 打 Windows exe（外面包全量工具）；你负责**核心引擎**（纯 Java，无 bash 依赖，可在 Windows 上跑），GUI 由 antigravity 并行写、资源打包由 pi 后续做。
+
+## 只允许改/新建
+- `tools/pc-gui/src/com/ce2apk/pc/PatcherEngine.java`（新）
+- `tools/pc-gui/src/com/ce2apk/pc/DynBootBuilder.java`（新，可并入引擎但建议分开 main 以便子进程调用）
+- 可选 `tools/pc-gui/src/com/ce2apk/pc/EngineCli.java`（自测 CLI）
+- 不要改 tools/m0/**、patcher/**、payload/**、prototype/**、CHANGELOG.json；不要 commit/push。
+
+## 复用现有逻辑（不要重写）
+- 可以把 `tools/m0/src/**` 一起编译进最终 jar（运行时可用 `com.ce2apk.m0.PatchTool` / `DexDefinal` / `DexInfo` / `Axml`）。
+- 引擎核心流程（都在 `PatcherEngine.patch(File inApk, File outApk, Listener l)`）：
+  1. inspect（`PatcherEngine.inspect`）：解析 AndroidManifest（Axml.getApplicationName/getPackage/minSdk）、列 ABI（zip 里 lib/<abi>/ 目录）、找目标 Application 类在哪个 classes*.dex 里的 access_flags（判断 final 0x10）；返回字段见下方契约。不要因 minSdk<24 拒绝（PC 不设这项）。
+  2. 若 appName != null：final → 调 `com.ce2apk.m0.DexDefinal`（可为子进程 `java -cp <selfJar> com.ce2apk.m0.DexDefinal <in> <tmp/definal.apk> <app>`）；再用 `DynBootBuilder` 产出**全量动态 Boot dex**（见下）。
+  3. 注入：调 `com.ce2apk.m0.PatchTool patch <in或definal> <tmp/raw.apk> <payloadDex> com.ce2apk.Boot [--dyn] --so <so1> --so <so2>...`（--so 为原包每个 ABI 对应的 libscan-<abi>.so；缺某个 ABI 的 so 就报错）。
+  4. zipalign：`<pcres>/zipalign.exe -P 16 4 raw.apk aligned.apk`（Windows）。
+  5. 签名：`java -jar <pcres>/apksigner.jar sign --ks <pcres>/ce2apk.jks --ks-pass pass:android --key-pass pass:android --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out out.apk aligned.apk`
+  6. 自检：`java -jar apksigner.jar verify --min-sdk-version 23 out.apk` rc==0；清理临时文件；回调日志与进度。
+  7. 失败返回 `Result.ok=false` + 可读 message，不留半成品（或删除 tmp；outApk 已存在时先写临时再替换）。
+- **子进程 java 用当前运行时**：`System.getProperty("java.home") + "/bin/java.exe"`（不存在则 `java`）。self jar 路径用 `PatcherEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI()` 取；若在 jpackage app-image 里拿不到，就回退 `System.getProperty("java.class.path")` 里查含 com.ce2apk.pc 的 jar。所有这些要写健壮、失败给清晰日志。
+- **资源（pcres）查找顺序**：先 `-Dce2apk.pcres=<dir>` 系统属性 → 环境变量 `CE2APK_PCRES` → classpath 资源 `/pcres/<name>`（存在就解压到临时目录缓存）→ 当前目录 `pc-gui/resources/pcres/<name>`。资源清单：`payload.dex`、`payload-src.zip`、`libscan-{arm64-v8a,armeabi-v7a,x86_64,x86}.so`、`android.jar`、`d8.jar`、`apksigner.jar`、`zipalign.exe`、`ce2apk.jks`。
+- **DynBootBuilder**（`main(String[] args)`：`<targetClass> <out.dex>`；资源同样走上面的 pcres 解析）：
+  - 把 `payload-src.zip` 解压到临时目录（zip 内路径为 `payload/java/src/...` 与 `payload/android/lib/src/main/java/com/ce2apk/ui/...`）；
+  - 生成 Boot.java：读 `payload/java/src/com/ce2apk/Boot.java`，把 `public class Boot extends Application` 替换为 `public class Boot extends <targetClass>`；连同 payload-java 除 Boot.java 外所有 .java + ui/*.java 一起；
+  - 写 stub：`package <pkg>; public class <Cls> extends android.app.Application {}`；
+  - 用 **javax.tools.ToolProvider.getSystemJavaCompiler()**（运行时需含 jdk.compiler，jlink 会带）编译（-source 8 -target 8，-classpath android.jar:stubClasses，-d classes）；失败要把 javac 的报错文本打进日志；
+  - 调 d8 子进程：`java -cp <pcres>/d8.jar com.android.tools.r8.D8 --lib <pcres>/android.jar --min-api 21 --classpath <stubClasses> --output <dexdir> <所有 .class 文件>`；
+  - 校验输出 dex 含 `Lcom/ce2apk/Boot;`、`Lcom/ce2apk/ui/Overlay;`、`Lcom/ce2apk/core/Native;`（可用 DexInfo.find 或简单字节检查）→ 拷到 <out.dex>；不满足返回非 0。
+  - 注意：Windows 下 javac 输出 class 路径/命令行引用用 `@argfile`（javac 可写 argfile；d8 不支持 argfile，class 文件列表约 50 个可直传命令行，或试 `--classfile`？直接传）。
+- **API 契约（GUI 会用，别改签名）**：
+  ```java
+  package com.ce2apk.pc;
+  public final class PatcherEngine {
+      public interface Listener { void log(String line); void progress(int percent, String step); }
+      public static final class Inspect {
+          public boolean ok;              // 能打包
+          public String code, message;    // 错误码/说明
+          public String packageName, appName; // appName 可为 null
+          public int minSdk;
+          public String[] abis;
+          public boolean finalApplication; // 目标 Application 是否 final
+          public boolean needsDynamicBoot; // appName != null
+      }
+      public static Inspect inspect(java.io.File inApk);
+      public static Inspect inspect(java.io.File inApk, Listener l);
+      public static final class Result { public boolean ok; public String code, message; public java.io.File outApk; }
+      public static Result patch(java.io.File inApk, java.io.File outApk, Listener l);
+  }
+  ```
+  inspect 不抛异常（失败填 code/message）；patch 也捕获所有异常。
+- 另加 CLI 自测入口：`java -cp <classes> com.ce2apk.pc.EngineCli inspect <apk>` / `patch <in> <out>`（日志逐行打印，exit 0/1）便于无 GUI 验证。
+
+## 自测（必须真跑）
+- 你可以临时把仓库文件拷到一个 `out/pcres-test/` 目录，用 `-Dce2apk.pcres=...` 跑 EngineCli：
+  - 准备 `payload-src.zip`：打 zip，包含 payload/java/src/** 与 payload/android/lib/src/main/java/com/ce2apk/ui/**（zip 内保留这两个前缀路径）；`payload.dex` 从 `tools/m0/build/payload.dex`；so 从 `payload/native/out/`；android.jar/d8.jar/apksigner.jar/zipalign.exe/ce2apk.jks 从 SDK/tools/m0。
+- 用 JDK21（`/d/Program Files/Eclipse Adoptium/jdk-21.0.6.7-hotspot`）编译 `tools/m0/src/**` + `tools/pc-gui/src/**`（release 8 或 11 均可，注意 Windows 控制台编码）。
+- 跑 `EngineCli inspect` + `patch` 验证三个包：`compat/apks/gba/lemuroid-v1.17.0.apk`（final + 多 ABI + 动态 Boot）、`compat/apks/gba/mgba-android-0.3-huhao.apk`、`compat/apks/gba/retra-v1.5.2.apk`（静态）；输出到 `out/gui-<name>.apk`；用 `unzip -l`/`DexInfo` 确认 `classes*.dex` 里 `com.ce2apk.Boot` 父类是 LemuroidApplication（lemuroid）且 4 个 lib/<abi>/libutil.so 存在、apksigner verify 通过。
+- 可用 `adb install` 验证就更好（emulator-5554 x86_64 在线；先 `adb uninstall` 原签名冲突的包）。
+回复：改动文件 + 资源约定 + EngineCli 自测输出 + 遗留风险。

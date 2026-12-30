@@ -39,3 +39,7 @@ Thumbs.db
 
 # 本地生成但不上传的 zip 附件（CI 打出的才进 Release）
 /dist/*.zip
+
+# PC GUI 桌面包的构建产物（exe 单独走 Release 附件，不入库）
+/tools/pc-gui/build/
+/tools/pc-gui/dist/

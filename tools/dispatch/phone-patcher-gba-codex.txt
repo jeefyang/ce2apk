@@ -1,0 +1,35 @@
+【任务（codex 线）：手机端 Patcher 补齐 GBA 模拟器支持（多 ABI / minSdk 口径 / 去 final / 动态 Boot）】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+背景：v0.8.3 只改了 PC 侧 tools/m0；手机端 Patcher App（patcher/core + patcher/android）仍拒 4 个 GBA 模拟器包：
+- retra-v1.5.2：多 ABI(4个，含 x86) 单 so → ERR_ABI_MISMATCH
+- lemuroid-v1.17.0 / mgba-android-0.3-huhao：final Application + minSdk 23/22 + 多 ABI
+- mgba-android-0.9.0-alpha-bingbai：final Application（单 ABI arm64）
+PC 侧已经验证过的答案（可对照 tools/m0 的 PatchTool/DexDefinal/dynboot.sh）：多 ABI 逐 ABI 注入 lib/<abi>/libutil.so；清 ACC_FINAL；动态全量 Boot（Boot extends 目标 Application，含完整 payload/UI）。
+
+## 允许改/新建的文件（不 commit/push）
+- `patcher/core/src/com/ce2apk/patcher/**`、`patcher/core/test/**`、`patcher/core/test*.sh`
+- `patcher/android/app/src/main/**`（Manifest 以外基本是 java + assets + build.gradle）
+- `payload/java/src/com/ce2apk/Boot.java`（如需拆 BootSupport）、`payload/java/src/com/ce2apk/BootSupport.java`（新，可）、`tools/m0/build.sh`（如产出 payload-noboot / boot template 方便复用；build.sh 还能跑）
+- `payload/android/lib/...`（如需同步 core 或 UI 不变）
+- 不要改 tools/pc-gui/**（codex 另一路在写）、tools/tests/**、CHANGELOG.json
+
+## 目标（手机端能打出这 4 个包，且装到设备（x86_64 模拟器测前三个）启动有 CE 球）
+1. **多 ABI 载荷**：
+   - patcher/core：`Patcher.inspect(File inApk, File[] payloadSos)` / `PatchResult patch(File inApk, File outApk, File payloadDex, File[] payloadSos, Progress cb)`；保留旧单 so 重载（委托）。多 so：每个按 ELF 判 abi，写到 `lib/<abi>/libutil.so`；要求原包每个 ABI 目录都有对应 so（缺 → ERR_ABI_MISMATCH），同路径冲突 → ERR_LIB_COLLISION；ApkZip rewrite/SelfCheck/对齐检查全部支持多 lib（每个 so STORED + 16KiB 对齐 + 字节一致）。
+   - patcher/android：把 `payload/native/out/libscan-x86.so` 加进 `assets/payload/`（其它 3 个已有）；`PayloadAssets` 改为解析「全部可用 so（按原包 ABI 列表匹配）」并传给 Patcher；打包流程调用多 so API；工具（tools/m0/build.sh 产出的 so？assets 里的已有，检查 assets 里的 so 是否旧版本，必要时同步 payload/native/out 下 4 个 so）。
+2. **minSdk 口径按 PRD**：`Patcher.inspect` 不再因 `xml.minSdk < 24` 拒绝；改为仅 `minSdk < 21`（或如 PRD 写「按运行时」就走 UI 提示）才拒；改 PatcherErrors 文案/建议；更新现有测试（patcher/core/test.sh 里对 minSdk 的用例按新规则改）。
+3. **去 final**：application@name 的类若是 final，不再返回 ERR_FINAL_CLASS；改为自动清 ACC_FINAL（把 tools/m0 的 DexDefinal 逻辑移植进 patcher/core，如 `Dex.clearFinal(...)`；重写该 classes*.dex：清 class_def 的 0x10 + 重算 dex SHA-1(offset12..31) 与 Adler-32(offset8..11)；dex 写回 APK 时的压缩方式/对齐规则按现有 ApkZip 约定）。
+4. **动态 Boot（手机端不依赖 javac/d8）**：建议方案（你可按实际调整，最终以能跑通为准）：
+   - 把 Boot 的启动逻辑抽成 `com.ce2apk.BootSupport`（static 方法，接收 Application 参数；loadLibrary/多进程判定/registerActivityLifecycleCallbacks/Overlay 全保留）；
+   - `payload.dex` 保持静态洗碗版（Boot extends Application）；另外产出 `payload-noboot.dex`（不含 com.ce2apk.Boot 的 payload+UI）与 `boot-template.dex`（只含一个小类 `com.ce2apk.Boot extends android.app.Application`，attachBaseContext 调 BootSupport.preAttach / super.attachBaseContext / BootSupport.postAttach；onCreate 调 super.onCreate / BootSupport.onCreate）；
+   - 手机端用 `org.smali:dexlib2`（Gradle 依赖加进 patcher/android；先验证 aligns 能解析并拉下 jar；如果不可用再想别的纯 Java 方案）加载 boot-template.dex、把 `Lcom/ce2apk/Boot;` 的 superclass 替换为 `L<target>;`、写出新 dex（新 string/type 自动入池）；然后 patch 时注入两个 dex：payload-noboot.dex + 生成的 boot dex，manifest android:name = com.ce2apk.Boot。
+   - patcher/core 扩展 patch 支持「主 payloadDex + 可选 bootDex（动态）」，校验 bootDex 里 Boot 的父类 == 目标 Application 且 main payload 含 BootSupport/Overlay；静态路径不变。
+   - `tools/m0/build.sh` 或新脚本产 prebuilt `payload-noboot.dex`、`boot-template.dex` 放 `patcher/android/app/src/main/assets/payload/`（或用 d8 直接生成；产物入库）。
+   - 注意 assets 里 4 个 libscan 一致性：payload 原生库版本与 assets 对齐（目前 assets 的 3 个 so 与 payload/native/out 一致；复制 x86.so 进去）。
+
+## 验收（必须真跑）
+- `bash tools/m0/build.sh`、`bash payload/java/test.sh`、`bash core/build.sh`、`bash patcher/core/test.sh`（更新后的测试）全绿；`bash patcher/core/test_property.sh`、test_version、test_errors、test_tamper 全绿（改动的断言同步更新，别删覆盖）。
+- `cd patcher/android && gradle assembleDebug` BUILD SUCCESSFUL（JDK21=/d/Program Files/Eclipse Adoptium/jdk-21.0.6.7-hotspot，gradle=/d/tools/gradle-8.11.1/bin/gradle）；
+- 用**手机端 patcher/core（Patcher.patch）** 在 PC 上跑组合验证（可写 java 小 main 调 Patcher.inspect/patch / 用 dex 生成器）对 4 个 GBA 包出包：`compat/apks/gba/{retra-v1.5.2,lemuroid-v1.17.0,mgba-android-0.3-huhao,mgba-android-0.9.0-alpha-bingbai}.apk` → 输出到 `out/phone-<name>.apk`，每个都要 ok（retra 静态；另 3 个 dynamic + definal；多 so）；若能在 emulator-5554 装一个（lemuroid 或 mgba03）起 `[overlay] mounted` 更好。
+- 手机 App UI：PatcherApp 体检/打包对新 API 的接线、payload 状态文案更新（缺 so 提示按 ABI 列）。
+回复：改动清单（core/App/payload/build 脚本/资产）+ 4 包核心验证输出 + gradle 结果 + 遗留（尤其 dexlib2 在 Android 上的可用性实测结论）。

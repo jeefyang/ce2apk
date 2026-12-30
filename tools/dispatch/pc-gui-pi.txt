@@ -1,0 +1,31 @@
+【任务（pi 线）：CE2APK PC 桌面 exe 打包（jar + jlink 运行时 + jpackage app-image + win64 zip + 验证）】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+背景：主人要 Windows 桌面 exe（GUI：导入 APK → 打补丁 → 导出 APK），全自带依赖（不需要用户装 JDK/SDK/Git Bash）。
+**并行进度**：codex 正在写 `tools/pc-gui/src/com/ce2apk/pc/{PatcherEngine,DynBootBuilder,EngineCli}.java`；antigravity 正在写 `tools/pc-gui/src/com/ce2apk/pc/Main.java`（GUI）。你负责**构建/打包/验证**。
+
+## 允许改/新建（不 commit/push）
+- `tools/pc-gui/build.sh`（构建脚本；Windows Git Bash 下运行，本机 JDK21=/d/Program Files/Eclipse Adoptium/jdk-21.0.6.7-hotspot，SDK=/d/android_sdk）
+- `tools/pc-gui/README.md`（使用说明：双击 exe → 选 APK → 开始打包 → 导出；开发构建方法）
+- 可新增 `tools/pc-gui/build.py`（如果 python 更方便）与 `tools/tests/test_pc_gui_build.py`（静态检查，选做）
+- `docs/screenshots/` 下新增 GUI 截图
+- 输出产物：`tools/pc-gui/dist/CE2APK-PC/CE2APK-PC.exe` 及同目录；`tools/pc-gui/dist/ce2apk-pc-gui-v<ver>-win64.zip`
+- 不要改 `tools/pc-gui/src/**`（codex/antigravity 的文件；编不过先报告，别改它们）、tools/m0/**、payload/**、CHANGELOG.json
+
+## 构建流程（build.sh 里实现）
+1. 编译：JDK21 `javac -encoding UTF-8 -d tools/pc-gui/build/classes $(find tools/m0/src tools/pc-gui/src -name '*.java')`（如需要 `--release 8/11` 注意 javax.tools 可用；目标 JDK21 运行）
+2. 资源目录 `tools/pc-gui/build/resources/pcres/`（都会被打进 jar 成为 classpath `/pcres/<name>`）：
+   - `payload.dex` ← `tools/m0/build/payload.dex`（没有就先 `bash tools/m0/build.sh`）
+   - `payload-src.zip`：zip 内保持路径 `payload/java/src/**`、`payload/android/lib/src/main/java/com/ce2apk/ui/**`（DynBootBuilder 解压后按这两个前缀找）
+   - `libscan-{arm64-v8a,armeabi-v7a,x86_64,x86}.so` ← `payload/native/out/`
+   - `android.jar` ← `$SDK/platforms/android-35/android.jar`；`d8.jar`、`apksigner.jar`、`zipalign.exe` ← `$SDK/build-tools/35.0.1/lib/…` 与 build-tools 根（zipalign.exe 若依赖 DLL，把 `$SDK/build-tools/35.0.1/lib64` 里的必要 DLL 一并放/测试运行）
+   - `ce2apk.jks` ← `tools/m0/ce2apk.jks`
+   - `version.txt` ← 根 `CHANGELOG.json` 的 version（纯文本一行）
+3. jar：`jar cfe CE2APK-PC.jar com.ce2apk.pc.Main -C build/classes . -C build/resources .`（保证 `/pcres/*` 在 jar 里）
+4. jlink 运行时（给 GUI + 子进程 java 共用）：`jlink --add-modules java.se,jdk.compiler,jdk.unsupported,jdk.crypto.ec,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress=2 --output build/runtime`（javac ToolProvider 需要 jdk.compiler；apksigner 缺模块就补，实际测试为准）
+5. jpackage app-image：`jpackage --type app-image --name CE2APK-PC --input build/app --main-jar CE2APK-PC.jar --main-class com.ce2apk.pc.Main --runtime-image build/runtime --app-version <ver> --dest tools/pc-gui/dist --java-options "-Dfile.encoding=UTF-8"`（`build/app/` 只放 CE2APK-PC.jar；Windows 上 app-image 不需要 WiX；产物应为 `dist/CE2APK-PC/CE2APK-PC.exe` + `app/` + `runtime/`；实际路径以 jpackage 输出为准）
+6. zip：`tools/pc-gui/dist/ce2apk-pc-gui-v<ver>-win64.zip`（整个 `CE2APK-PC/` 文件夹，带顶层目录）
+7. 自测：
+   - 用打包出来的运行时跑 CLI 验证真实打补丁：找 exe 目录里的 runtime java（如 `dist/CE2APK-PC/runtime/bin/java.exe`）+ app jar（如 `dist/CE2APK-PC/app/CE2APK-PC.jar`），跑 `com.ce2apk.pc.EngineCli inspect` 和 `patch compat/apks/gba/lemuroid-v1.17.0.apk out/pc-gui-lemuroid.apk`（如果 EngineCli 未就绪就用 `com.ce2apk.pc.PatcherEngine` 入口，以 codex 实际交付为准），确认输出 apk 存在、`unzip -l` 有 4 个 lib/<abi>/libutil.so、`java -jar apksigner.jar verify` 通过；
+   - 启动 `CE2APK-PC.exe`（后台 Start-Process 或直接跑，等 3-4 秒确认进程存活、无崩溃弹窗；能用 Python PIL.ImageGrab 截桌面图存 `docs/screenshots/pc-gui.png` 最好，看不到窗口就说明原因并 kill 进程）；
+   - `git status --short` 检查不进库杂物（`tools/pc-gui/build/`、`dist/` 要在 `.gitignore` 里——需要的话报告由主控加）。
+先做 1–6 与资源准备；如果 `tools/pc-gui/src` 还没齐导致编译失败，就把脚本写好、报告卡在哪，等主控通知再联调。回复：脚本路径 + 产物目录/大小 + 自测输出 + 还需主控做什么。
