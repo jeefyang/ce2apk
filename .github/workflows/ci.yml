@@ -167,9 +167,8 @@ jobs:
     if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
     runs-on: ubuntu-latest
     steps:
+      # 用触发 ref 的代码（保证 tools/ci/release_notes.py 一定在），CHANGELOG.json 再从 tag 里取
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: 解析 tag
         id: tag
@@ -192,12 +191,19 @@ jobs:
           name: ce2apk-apk
           path: stage
 
-      - name: 从 CHANGELOG.json 生成 Release 说明
+      - name: 从 tag 里的 CHANGELOG.json 生成 Release 说明
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          python3 tools/ci/release_notes.py CHANGELOG.json "$TAG" | tee RELEASE_NOTES.md
+          git fetch --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          if git show "$TAG:CHANGELOG.json" > CHANGELOG.tag.json 2>/dev/null; then
+            echo "已从 tag $TAG 取出 CHANGELOG.json"
+          else
+            echo "tag $TAG 里没有 CHANGELOG.json，退回使用当前分支的"
+            cp CHANGELOG.json CHANGELOG.tag.json
+          fi
+          python3 tools/ci/release_notes.py CHANGELOG.tag.json "$TAG" | tee RELEASE_NOTES.md
 
       - name: 创建 / 更新 Release
         env:
