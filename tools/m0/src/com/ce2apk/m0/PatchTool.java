@@ -148,7 +148,7 @@ public class PatchTool {
             Path raw = Files.createTempFile(out.toAbsolutePath().getParent(), "raw-", ".apk");
             try {
                 writeZip(raw, entries, methods);
-                String tool = System.getProperty("zipalign", "D:/android_sdk/build-tools/35.0.1/zipalign.exe");
+                String tool = zipalignTool();
                 run(tool, "-f", "-P", "16", "4", raw.toString(), out.toString());
                 run(tool, "-c", "-P", "16", "4", out.toString());
                 try (ZipFile zip = new ZipFile(out.toFile())) {
@@ -181,9 +181,32 @@ public class PatchTool {
         }
     }
 
+    /**
+     * zipalign 可执行文件的位置，不写死任何平台路径：
+     *   1) JVM 系统属性 -Dzipalign=<路径>（run.sh 会把解析后的 $ZIPALIGN 传进来）
+     *   2) 环境变量 ZIPALIGN
+     *   3) 回退到 PATH：Windows 用 zipalign.exe，其余用 zipalign
+     */
+    private static String zipalignTool() {
+        String p = System.getProperty("zipalign");
+        if (p == null || p.trim().isEmpty()) p = System.getenv("ZIPALIGN");
+        if (p == null || p.trim().isEmpty()) {
+            boolean win = System.getProperty("os.name", "").toLowerCase().contains("win");
+            p = win ? "zipalign.exe" : "zipalign";
+        }
+        return p.trim();
+    }
+
     private static void run(String... command) throws Exception {
-        if (new ProcessBuilder(command).inheritIO().start().waitFor() != 0)
-            throw new IllegalStateException("zipalign failed");
+        Process proc;
+        try {
+            proc = new ProcessBuilder(command).inheritIO().start();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(
+                    "跑不起来: " + command[0] + "（用 -Dzipalign=<路径> 或环境变量 ZIPALIGN 指定）: " + e.getMessage(), e);
+        }
+        if (proc.waitFor() != 0)
+            throw new IllegalStateException("zipalign failed (exit " + proc.exitValue() + "): " + String.join(" ", command));
     }
 
     private static void writeZip(Path out, Map<String, byte[]> entries, Map<String, Integer> methods)

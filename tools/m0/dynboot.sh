@@ -7,10 +7,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SDK=/d/android_sdk
-BT="$SDK/build-tools/35.0.1"
-AJ="$SDK/platforms/android-35/android.jar"
-JDK="/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"
+# 路径均可用环境变量覆盖（run.sh 会把同一套 SDK/BT/AJ/JDK 传进来）
+SDK="${SDK:-/d/android_sdk}"
+BT="${BT:-$SDK/build-tools/35.0.1}"
+AJ="${AJ:-$SDK/platforms/android-35/android.jar}"
+JDK="${JDK:-/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot}"
 JAVA="$JDK/bin/java"; JAVAC="$JDK/bin/javac"
 
 TARGET="${1:?usage: dynboot.sh <targetClass> <out.dex>}"

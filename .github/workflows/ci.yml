@@ -213,6 +213,7 @@ jobs:
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           export SDK
           export BT="$SDK/build-tools/$ANDROID_BUILD_TOOLS"
+          export AJ="$SDK/platforms/$ANDROID_PLATFORM/android.jar"
           VER="$(python3 -c 'import json;print(json.load(open("CHANGELOG.json",encoding="utf-8"))["version"])')"
           GAME="stage/CE2APK-Game-v${VER}-arm64-test.apk"
           mkdir -p stage

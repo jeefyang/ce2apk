@@ -6,20 +6,26 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-SDK=/d/android_sdk
-BT="$SDK/build-tools/35.0.1"
-AJ="$SDK/platforms/android-35/android.jar"
-JDK="/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"
+SDK="${SDK:-/d/android_sdk}"
+BT="${BT:-$SDK/build-tools/35.0.1}"
+AJ="${AJ:-$SDK/platforms/android-35/android.jar}"
+JDK="${JDK:-/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot}"
 JAVA="$JDK/bin/java"; JAVAC="$JDK/bin/javac"
 
 FIX="$ROOT/tools/m0/fixtures"
 HELLO="$FIX/hello"
 OUT="$FIX/hello.apk"
+case "${OSTYPE:-}" in msys*|cygwin*) _EXE=".exe" ;; *) _EXE="" ;; esac
+AAPT2="${AAPT2:-$BT/aapt2$_EXE}"
+ZIPALIGN="${ZIPALIGN:-$BT/zipalign$_EXE}"
+APKSIGNER_JAR="${APKSIGNER_JAR:-$BT/lib/apksigner.jar}"
+PY="${PY:-}"; if [ -z "$PY" ]; then for c in python3 python; do command -v "$c" >/dev/null 2>&1 && { PY="$c"; break; }; done; fi
+[ -n "$PY" ] || { echo "找不到 python（可用 PY=... 指定）" >&2; exit 2; }
 B="$ROOT/tools/m0/build/fixture-hello"
 rm -rf "$B"; mkdir -p "$B/classes" "$B/dex"
 
 echo "== aapt2 link"
-"$BT/aapt2.exe" link -o "$B/base.apk" --manifest "$HELLO/AndroidManifest.xml" -I "$AJ"
+"$AAPT2" link -o "$B/base.apk" --manifest "$HELLO/AndroidManifest.xml" -I "$AJ"
 
 echo "== javac + d8"
 "$JAVAC" -encoding UTF-8 -source 8 -target 8 -classpath "$AJ" -d "$B/classes" \
@@ -28,7 +34,7 @@ echo "== javac + d8"
   --output "$B/dex" $(find "$B/classes" -name '*.class')
 
 echo "== 把 classes.dex 塞进 base.apk"
-/c/Python313/python.exe - "$B" <<'PY'
+"$PY" - "$B" <<'PY'
 import sys, zipfile, shutil, os
 b = sys.argv[1]
 src = os.path.join(b, 'base.apk')
@@ -49,10 +55,10 @@ if [ ! -f "$KS" ]; then
     -alias ce2apk -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=CE2APK, O=CE2APK, C=CN" >/dev/null 2>&1
 fi
-"$BT/zipalign.exe" -p -f 4 "$B/with-dex.apk" "$B/aligned.apk"
-"$JAVA" -jar "$BT/lib/apksigner.jar" sign \
+"$ZIPALIGN" -p -f 4 "$B/with-dex.apk" "$B/aligned.apk"
+"$JAVA" -jar "$APKSIGNER_JAR" sign \
   --ks "$ROOT/tools/m0/ce2apk.jks" --ks-pass pass:android --key-pass pass:android \
   --out "$OUT" "$B/aligned.apk"
 
-"$JAVA" -jar "$BT/lib/apksigner.jar" verify "$OUT" && echo "OK -> $OUT"
+"$JAVA" -jar "$APKSIGNER_JAR" verify "$OUT" && echo "OK -> $OUT"
 ls -l "$OUT"

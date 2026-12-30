@@ -6,7 +6,10 @@
 # 用法：verify.sh <patched.apk> <package> [--no-so]
 set -uo pipefail
 
-ADB=/d/android_sdk/platform-tools/adb
+# adb 路径可覆盖：ADB=... 或 SDK=...；Windows（Git Bash / Cygwin）下加 .exe
+case "${OSTYPE:-}" in msys*|cygwin*) _EXE=".exe" ;; *) _EXE="" ;; esac
+SDK="${SDK:-/d/android_sdk}"
+ADB="${ADB:-$SDK/platform-tools/adb$_EXE}"
 APK="${1:?usage: verify.sh <patched.apk> <package> [--no-so]}"
 PKG="${2:?usage: verify.sh <patched.apk> <package> [--no-so]}"
 

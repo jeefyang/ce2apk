@@ -51,7 +51,7 @@ if [ -z "$PY" ]; then echo "找不到 python（可用 PY=... 指定）" >&2; exi
 mkdir -p "$BUILD" "$(dirname "$OUT")"
 
 echo "== [0/6] 体检：application@android:name"
-APPNAME="$("$JAVA" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool --appname "$IN" | tr -d '\r')"
+APPNAME="$("$JAVA" -Dzipalign="$ZIPALIGN" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool --appname "$IN" | tr -d '\r')"
 DYN_FLAG=""
 PAYLOAD="$BUILD/payload.dex"
 if [ -n "$APPNAME" ]; then
@@ -84,9 +84,9 @@ ALIGN=(-p 4)
 if [ -n "${3:-}" ]; then
   ALIGN=(-P 16 4)
   echo "== [2/6] PatchTool + zipalign -P 16 4"
-  "$JAVA" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool patch "$IN" "$ALIGNED" "$PAYLOAD" com.ce2apk.Boot "$3" $DYN_FLAG
+  "$JAVA" -Dzipalign="$ZIPALIGN" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool patch "$IN" "$ALIGNED" "$PAYLOAD" com.ce2apk.Boot "$3" $DYN_FLAG
 else
-  "$JAVA" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool "$IN" "$RAW_APK" "$PAYLOAD" com.ce2apk.Boot $DYN_FLAG
+  "$JAVA" -Dzipalign="$ZIPALIGN" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool "$IN" "$RAW_APK" "$PAYLOAD" com.ce2apk.Boot $DYN_FLAG
   echo "== [2/6] zipalign -p 4"
   "$ZIPALIGN" -p -f 4 "$RAW_APK" "$ALIGNED"
 fi

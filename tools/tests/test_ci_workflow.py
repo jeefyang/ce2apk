@@ -348,7 +348,7 @@ def doc_release_text():
     return steps_text(ci_doc()["jobs"]["release"]["steps"])
 
 
-@case("tools/m0 跨平台：build.sh / run.sh 的 JDK/SDK/BT/AJ/KS/PY 可 env 覆盖、.exe 只在 Windows 用、语法正确")
+@case("tools/m0 跨平台：JDK/SDK/BT/AJ/KS/PY/ZIPALIGN 可 env/property 覆盖、.exe 只在 Windows 用、无写死 Windows 路径")
 def _(c):
     with open(os.path.join(ROOT, "tools", "m0", "build.sh"), encoding="utf-8") as f:
         build = f.read()
@@ -384,6 +384,51 @@ def _(c):
     # 内联 Python 只用标准库，且不再出现 py2 写法
     c.ok("import sys, zipfile, re" in runsh, "内联自检脚本只依赖标准库")
     c.ok('for need in "$JAVA" "$ZIPALIGN" "$APKSIGNER_JAR"' in runsh, "缺工具时应给出明确的 env 覆盖提示")
+
+    # ---- run 52723360763 的那个洞：PatchTool 的 zipalign 默认路径写死 D:/…/zipalign.exe（Linux runner 上炸）----
+    patches = [ln for ln in runsh.splitlines() if "com.ce2apk.m0.PatchTool" in ln]
+    c.ok(len(patches) >= 3, "run.sh 里应有 3 处 PatchTool 调用（--appname / patch 带 so / 无 so），实际 %d" % len(patches))
+    for ln in patches:
+        c.ok('-Dzipalign="$ZIPALIGN"' in ln, "每个 PatchTool 调用都必须传 -Dzipalign=\"$ZIPALIGN\"：%s" % ln.strip()[:120])
+    with open(os.path.join(ROOT, "tools", "m0", "src", "com", "ce2apk", "m0", "PatchTool.java"), encoding="utf-8") as f:
+        pt = f.read()
+    c.ok('System.getProperty("zipalign")' in pt, "PatchTool 首选 -Dzipalign 系统属性")
+    c.ok('System.getenv("ZIPALIGN")' in pt, "PatchTool 其次读 ZIPALIGN 环境变量")
+    c.ok("os.name" in pt and 'zipalign.exe' in pt, "最后回退 PATH：Windows 用 zipalign.exe，其余用 zipalign")
+    c.ok(not re.search(r'D:[/\\]', pt), "PatchTool 不得再有 D:/ 写死的 zipalign 默认值")
+    c.ok('"D:/android_sdk' not in pt and "android_sdk" not in pt, "PatchTool 不得知道 android_sdk 路径")
+    c.ok("Cannot run program" not in pt, "异常由我们自己包（提示 -Dzipalign / ZIPALIGN）")
+    c.ok("跑不起来" in pt and "ZIPALIGN" in pt, "zipalign 跑不起来时应提示用 -Dzipalign / ZIPALIGN 指定")
+
+    # ---- tools/m0 其余脚本：不得再有写死的 Windows 路径 ----
+    extra = [
+        "dynboot.sh", "verify.sh",
+        "fixtures/mk-hello.sh", "fixtures/mk-custom.sh", "fixtures/mk-game.sh",
+    ]
+    for rel in extra:
+        path = os.path.join(ROOT, "tools", "m0", rel)
+        with open(path, encoding="utf-8") as f:
+            body = f.read()
+        c.ok("/c/Python" not in body, "%s 不得写死 /c/Python313/python.exe" % rel)
+        c.ok("zipalign.exe" not in body and "aapt2.exe" not in body,
+             "%s 不得写死 .exe（应按 OSTYPE 加后缀）" % rel)
+        for var in ("SDK", "BT", "JDK"):
+            hard = [ln.strip() for ln in body.splitlines() if re.match(r"^\s*%s=" % var, ln) and "${" not in ln]
+            c.eq(hard, [], "%s 的 %s 必须 ${%s:-默认} 可覆盖" % (rel, var, var))
+        rc, out, err = run(["bash", "-n", path])
+        c.eq(rc, 0, "%s bash -n 语法检查（%s）" % (rel, err.strip()[-200:]))
+    with open(os.path.join(ROOT, "tools", "m0", "dynboot.sh"), encoding="utf-8") as f:
+        dyn = f.read()
+    for var in ("SDK", "BT", "AJ", "JDK"):
+        c.ok('%s="${%s:-' % (var, var) in dyn, "dynboot.sh 的 %s 应可 env 覆盖" % var)
+    with open(os.path.join(ROOT, "tools", "m0", "verify.sh"), encoding="utf-8") as f:
+        ver = f.read()
+    c.ok('ADB="${ADB:-' in ver and "OSTYPE" in ver, "verify.sh 的 adb 路径应 ADB=/SDK= 可覆盖且按平台加 .exe")
+    for rel in ("fixtures/mk-hello.sh", "fixtures/mk-custom.sh", "fixtures/mk-game.sh"):
+        with open(os.path.join(ROOT, "tools", "m0", rel), encoding="utf-8") as f:
+            body = f.read()
+        c.ok('"$PY" - "$B"' in body, "%s 的内联 python 用选中的 $PY" % rel)
+        c.ok('AAPT2="${AAPT2:-$BT/aapt2$_EXE}"' in body, "%s 的 aapt2 按平台加后缀且可覆盖" % rel)
 
 
 
