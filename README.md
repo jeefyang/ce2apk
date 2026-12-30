@@ -5,7 +5,7 @@
 > 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。
 > 目标场景：非联网的模拟器（GBA / PSP）与单机游戏（Unity / 原生 / Godot）。
 
-当前版本：**v0.8.0**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
+当前版本：**v0.8.1**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
 
 ## 仓库结构
 
@@ -39,6 +39,7 @@
 - Patcher App 内「5. 版本记录（更新日志）」卡片会列出全部版本号与更新描述，按版本号从新到旧排序，并标出当前安装版本。
 - 注入端（游戏内悬浮面板）：`python tools/gen_changelog_java.py` 把 `CHANGELOG.json` 生成 `com.ce2apk.core.ChangelogData`（`payload/java` 与 `payload/android` 各一份），面板标题显示 `CE2APK v<版本>`，设置页底部「版本记录」列出全部版本号与更新描述（从新到旧）。
 - App 内「6. 在线更新（GitHub Releases）」卡片：自动查询本仓库最新 Release，发现新版本可直接从 GitHub 下载 `CE2APK-Patcher-v<版本>.apk` 并调起系统安装器升级（走 GitHub public API，不需要 token）。
+- 签名统一：本地构建与 GitHub Actions 构建都用仓库内置 `tools/m0/ce2apk.jks`（alias `ce2apk`），所以在线更新下载的 Release APK 可以直接覆盖安装；v0.8.0 及更早从 Release 装的用户需卸载重装一次才能进入这条升级链。
 - 产物文件名带版本号：`dist/CE2APK-Patcher-v<版本>.apk`、`dist/CE2APK-Game-v<版本>-arm64-test.apk`；App 打包输出也带版本号 `<原名>-patched-v<版本>-<时间>.apk`。
 - 发新版本用一键脚本（改版本记录 → 生成 ChangelogData → 自测 → 构建 payload / 游戏测试包 / Patcher App → 同步 dist → commit + tag → push）：
 

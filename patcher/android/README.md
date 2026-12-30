@@ -159,3 +159,12 @@ adb shell rm /data/local/tmp/m6-app-main.png
 - **自测**：`bash patcher/core/test_version.sh`（36 断言：解析、倒序、版本比较、转义、非法输入、根 `CHANGELOG.json` 自洽性）。
 - **实测**：`emulator-5554`（1080×2340）安装 v0.7.0 后截图 `docs/screenshots/v070-version-history.png`，日志 `[版本] 已加载 2 条版本记录，当前 v0.7.0`。
 - **发新版流程**：`bash tools/release.sh <X.Y.Z> --title "标题" --note "描述"...`（改 `CHANGELOG.json` → 自测 → 构建 → 同步 `dist/` → commit + tag → push；失败自动回滚）。
+
+
+## 10. 在线更新与版本号产物名（v0.8.0 / v0.8.1）
+
+- **产物文件名带版本号**：`tools/release.sh` 与 CI 产出 `CE2APK-Patcher-v<version>.apk`、`CE2APK-Game-v<version>-arm64-test.apk`；App 内打包输出名也变为 `<原名>-patched-v<version>-<HHmmss>.apk`。
+- **在线更新卡片（6. 在线更新）**：启动时自动（也可点「检查更新」）调用 GitHub API `repos/jeefyang/ce2apk/releases/latest`（`UpdateChecker.fetchLatest`，复用 `VersionHistory.compareVersions` 比版本）；有新版本时展示 Release 说明与「下载并安装 vX」按钮。
+- **下载与安装**：`UpdateChecker.downloadApk` 直接下 Release 资产 `CE2APK-Patcher-*.apk` 到 `filesDir/updates/`（先写 `.part` 再改名，带进度条）；`ApkProvider`（纯代码 ContentProvider，authority `${applicationId}.apkprovider`，exported=false + grantUriPermissions）把 APK 以 `content://` 暴露给系统安装器；未授权「安装未知应用」时先跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`。
+- **统一签名**：`app/build.gradle` 的 debug/release 都使用仓库内置 `tools/m0/ce2apk.jks`（alias `ce2apk`，密码 `android`），本地与 CI 产物签名一致（证书 SHA-256 `5d8a2f32…3555`），在线更新下载的包可直接覆盖安装。
+- **实测**：emulator-5554 上装 v0.8.0 → 启动自动发现 v0.8.1 → 下载 478.5 KB → 系统安装器弹出 Update 对话框 → 安装成功，`dumpsys package com.ce2apk.patcher` 显示 `versionName=0.8.1 versionCode=4`；截图 `docs/screenshots/v080-update-found.png`、`v080-unknown-sources-setting.png`、`v080-installer-dialog.png`、`v080-updated-to-081-done.png`、`v081-patched-app.png`。

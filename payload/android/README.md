@@ -265,3 +265,11 @@ bash verify.sh out/hello-so.apk com.ce2apk.hello
 - `screenshots/r2-small-port-keypad.png`：小屏竖屏（`360×640dp`）展开键盘，全部 5 行按键含 `退格`/`确定` 完整可见无裁剪。
 - `screenshots/r2-small-land-hex-narrow.png`：小屏横屏（`640×360dp`）展开键盘时 `HexView` 自动切换 `4B/行`（`00 01 02 03`）无横向溢出。
 - `screenshots/r2-tablet-centered.png` / `screenshots/r2-tablet-land-centered.png`：平板竖屏与横屏（`1280×800dp`）面板居中限宽留出 scrim 边栏、横屏键盘宽度受限 `≤ 340dp` 实拍。
+
+
+## 4. 注入端版本记录（v0.8.0）
+
+- 面板标题栏显示 `CE2APK v<version>`（`ChangelogData.VERSION`）。
+- 设置页底部新增「版本记录」卡片：`v<version> · <日期>` + 标题 + 更新描述逐条列出，当前版本绿色高亮，**按版本号从新到旧排序**。
+- 数据来源：`payload/java/src/com/ce2apk/core/ChangelogData.java`（与 `payload/android/lib/src/main/java/com/ce2apk/core/ChangelogData.java` 同内容），由 `python tools/gen_changelog_java.py` 从根目录 `CHANGELOG.json` 生成；`ChangelogDataTest` 校验长度一致/格式/倒序/无重复。
+- 实测：`docs/screenshots/v080-settings-versions.png`（v0.7.0 面板）、`docs/screenshots/v081-game-settings-versions.png`（v0.8.1 面板：0.8.1 / 0.8.0 / 0.7.0 / 0.6.0）。
