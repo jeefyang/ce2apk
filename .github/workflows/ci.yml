@@ -54,14 +54,18 @@ jobs:
           echo "sdkmanager=$SDKMGR"
           yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
           "$SDKMGR" "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+          echo "--- platforms ---"; ls "$SDK/platforms"
+          echo "--- build-tools ---"; ls "$SDK/build-tools"
 
       - name: 运行核心自测
         env:
           JDK: ${{ env.JAVA_HOME }}
-          SDK: ${{ env.ANDROID_SDK_ROOT }}
         run: |
           set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export SDK
           echo "JDK=$JDK  SDK=$SDK"
+          ls "$SDK/platforms" "$SDK/build-tools"
           bash patcher/core/test_version.sh
           bash patcher/core/test_errors.sh
           bash patcher/core/test_tamper.sh
@@ -90,6 +94,8 @@ jobs:
           echo "sdkmanager=$SDKMGR"
           yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
           "$SDKMGR" "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+          echo "--- platforms ---"; ls "$SDK/platforms"
+          echo "--- build-tools ---"; ls "$SDK/build-tools"
 
       - name: 启用 Gradle 缓存（wrapper 8.11.1）
         uses: gradle/actions/setup-gradle@v4
@@ -97,7 +103,10 @@ jobs:
       - name: 构建 assembleDebug（versionName/versionCode 取自 CHANGELOG.json）
         working-directory: patcher/android
         # 本机 gradle.properties 里的 org.gradle.java.home 是 Windows 路径，这里用命令行覆盖成 runner 的 JDK
-        run: ./gradlew --no-daemon --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME" assembleDebug
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME" assembleDebug
 
       - name: 校验 APK 版本号与 CHANGELOG.json 一致
         run: |
