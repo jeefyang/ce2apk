@@ -67,7 +67,11 @@ def _(c):
         rc, out, err = notes_for("CHANGELOG.json", tag)
         c.eq(rc, 0, "tag=%r 退出码" % tag)
         c.eq(out, base, "tag=%r 输出应与 v%s 完全一致" % (tag, ver))
-    for tag in ("v9.9.9", "v1.0.0-unknown", "vnot-a-version"):
+    # 未知 tag 的候选里剔掉 CHANGELOG 里真实存在的版本，避免哪天它真的发布过
+    released = {str(r.get("version")) for r in data["releases"]}
+    unknown_tags = [t for t in ("v999.0.0", "v1.0.0-unknown", "vnot-a-version") if t.lstrip("vV") not in released]
+    c.ok(len(unknown_tags) == 3, "应有 3 个确定不存在的未知 tag，实际 %r" % (unknown_tags,))
+    for tag in unknown_tags:
         rc, out, err = notes_for("CHANGELOG.json", tag)
         c.eq(rc, 0, "未知 tag %r 不应崩（rc=%d，stderr=%s）" % (tag, rc, err.strip()[-200:]))
         c.ok("Traceback" not in err, "未知 tag %r 不得抛 traceback" % tag)
@@ -145,7 +149,10 @@ def _(c):
 
 @case("release_notes.py：同一份 CHANGELOG 输出确定性（同输入两次输出字节一致）")
 def _(c):
-    rc1, out1, _ = notes_for("CHANGELOG.json", "v0.8.1")
-    rc2, out2, _ = notes_for("CHANGELOG.json", "v0.8.1")
+    # 取当前版本（动态读，不写死）来跑确定性
+    with open(os.path.join(ROOT, "CHANGELOG.json"), encoding="utf-8") as f:
+        tag = "v" + str(json.load(f)["releases"][0]["version"])
+    rc1, out1, _ = notes_for("CHANGELOG.json", tag)
+    rc2, out2, _ = notes_for("CHANGELOG.json", tag)
     c.eq((rc1, rc2), (0, 0), "两次退出码")
     c.eq(out1, out2, "同输入两次输出必须一致")

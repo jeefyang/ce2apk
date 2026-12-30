@@ -9,6 +9,10 @@
   - --dry-run 不改任何文件
   - 成功路径：versionCode+1、releases 倒序、date=YYYY-MM-DD、commit + tag
 全部在临时仓库副本里跑，不碰真实仓库。
+
+注意：所有与「当前仓库版本」有关的期望值（version / versionCode / 下一个版本号）都由
+真实 CHANGELOG.json 现读现算（见 baseline() / next_version() / lower_unreleased()），
+不得写死具体版本号或 versionCode —— 否则每次发版 bump 都会挂。
 """
 import datetime
 import hashlib
@@ -21,8 +25,6 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import ROOT, case, run  # noqa: E402
-
-NOTES_SCRIPT = "release.sh 临时副本"
 
 STUB_TEST = "#!/usr/bin/env bash\necho '== stub 自测 =='\nexit 0\n"
 STUB_TEST_FAIL = "#!/usr/bin/env bash\necho '== stub 自测（故意失败）=='\nexit 1\n"
@@ -39,11 +41,61 @@ echo "stub run ok -> $2"
 """
 
 
-def version_key(v):
-    s = v[1:] if v[:1] in ("v", "V") else v
+# --------------------------------------------------------------------------- #
+# 基准值：全部从真实 CHANGELOG.json 动态派生
+# --------------------------------------------------------------------------- #
+def baseline():
+    with open(os.path.join(ROOT, "CHANGELOG.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _core(v):
+    s = str(v)
+    s = s[1:] if s[:1] in ("v", "V") else s
+    nums = re.split(r"[-+]", s, maxsplit=1)[0].split(".")
+    out = [int(x) if x.isdigit() else 0 for x in nums]
+    while len(out) < 3:
+        out.append(0)
+    return out[:3]
+
+
+def _vkey(v):
+    """与 release.sh / VersionHistory 同口径：同核心号时 正式版 > 预发布版。"""
+    s = str(v)
+    s = s[1:] if s[:1] in ("v", "V") else s
     parts = re.split(r"[-+]", s, maxsplit=1)
     core = [int(x) if x.isdigit() else 0 for x in parts[0].split(".")]
-    return (core, parts[1] if len(parts) > 1 else "")
+    pre = parts[1] if len(parts) > 1 else ""
+    return (core, 0 if pre else 1, pre)
+
+
+def _released(data):
+    return {str(r.get("version")) for r in (data.get("releases") or [])}
+
+
+def next_version(data, step=1):
+    """比 data['version'] 大、且不在 releases 里的版本号（优先 patch 位 +step，撞车再进位）。"""
+    have = _released(data)
+    a, b, c = _core(data["version"])
+    for cand in ("%d.%d.%d" % (a, b, c + step), "%d.%d.0" % (a, b + step), "%d.0.0" % (a + 1)):
+        if cand not in have:
+            return cand
+    raise AssertionError("找不到可用的下一个版本号")
+
+
+def lower_unreleased(data):
+    """比 data['version'] 小、且不在 releases 里的版本号（用来验证「必须大于当前版本」）。"""
+    have = _released(data)
+    a, b, c = _core(data["version"])
+    for cand in (
+        ("%d.%d.%d" % (a, b, c - 1)) if c > 0 else None,
+        ("%d.%d.0" % (a, b - 1)) if b > 0 else None,
+        ("%d.0.0" % (a - 1)) if a > 0 else None,
+        "0.0.1",
+    ):
+        if cand and cand not in have and _vkey(cand) < _vkey(data["version"]):
+            return cand
+    raise AssertionError("找不到可用的低版本号")
 
 
 def _w(path, text):
@@ -52,11 +104,16 @@ def _w(path, text):
         f.write(text)
 
 
-def make_repo(test_script=STUB_TEST):
-    """建一个能真跑 release.sh 的最小临时仓库（真实 release.sh / gen_changelog_java.py / CHANGELOG.json，
-    构建与 JDK 自测用 stub 顶替）。返回临时根目录。"""
+def make_repo(test_script=STUB_TEST, changelog=None):
+    """建一个能真跑 release.sh 的最小临时仓库（真实 release.sh / gen_changelog_java.py，
+    CHANGELOG.json 默认用真实仓库那份，可用 changelog=... 换成自造基准；JDK/构建用 stub 顶替）。"""
     tmp = tempfile.mkdtemp(prefix="ce2apk-release-")
-    shutil.copy2(os.path.join(ROOT, "CHANGELOG.json"), os.path.join(tmp, "CHANGELOG.json"))
+    if changelog is None:
+        shutil.copy2(os.path.join(ROOT, "CHANGELOG.json"), os.path.join(tmp, "CHANGELOG.json"))
+    else:
+        with open(os.path.join(tmp, "CHANGELOG.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(changelog, f, ensure_ascii=False, indent=2)
+            f.write("\n")
     shutil.copy2(os.path.join(ROOT, ".gitignore"), os.path.join(tmp, ".gitignore"))
     os.makedirs(os.path.join(tmp, "tools"), exist_ok=True)
     shutil.copy2(os.path.join(ROOT, "tools", "release.sh"), os.path.join(tmp, "tools", "release.sh"))
@@ -92,6 +149,11 @@ def read_changelog(tmp):
         return f.read()
 
 
+def read_changelog_json(tmp):
+    with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
 def snapshot(tmp):
     """除 .git 外全树 sha256 快照。"""
     snap = {}
@@ -117,6 +179,11 @@ def release(tmp, args, env=None):
 # --------------------------------------------------------------------------- #
 @case("release.sh 校验：非法版本号/重复版本/<=当前版本/缺 title/空 note/未知参数 全部被拒且 CHANGELOG.json 字节不变")
 def _(c):
+    data = baseline()
+    cur = str(data["version"])
+    nv = next_version(data, 1)
+    lower = lower_unreleased(data)
+    pre_cand = cur + "-beta.1"
     tmp = make_repo()
     try:
         before = read_changelog(tmp)
@@ -124,20 +191,27 @@ def _(c):
             (["abc", "--title", "T", "--note", "N"], "2", "版本号格式不对"),
             (["0.9", "--title", "T", "--note", "N"], "2", "版本号格式不对"),
             (["1.2.3.4", "--title", "T", "--note", "N"], "2", "版本号格式不对"),
-            (["0.9.0", "--title", "T", "--note", "N", "--bogus"], "2", "未知参数"),
-            (["0.9.0", "--note", "N"], "2", "缺少 --title"),
-            (["0.9.0", "--title", "", "--note", "N"], "2", "缺少 --title"),
-            (["0.9.0", "--title", "T"], "2", "至少传一条 --note"),
-            (["0.9.0", "--title", "T", "--note", ""], "2", "--note 不能为空"),
-            (["0.9.0", "--title", "T", "--note", "   "], "2", "--note 不能为空"),
+            ([nv, "--title", "T", "--note", "N", "--bogus"], "2", "未知参数"),
+            ([nv, "--note", "N"], "2", "缺少 --title"),
+            ([nv, "--title", "", "--note", "N"], "2", "缺少 --title"),
+            ([nv, "--title", "T"], "2", "至少传一条 --note"),
+            ([nv, "--title", "T", "--note", ""], "2", "--note 不能为空"),
+            ([nv, "--title", "T", "--note", "   "], "2", "--note 不能为空"),
             # 空白（制表符）也算空 —— 旧实现只 strip 空格，会漏
-            (["0.9.0", "--title", "T", "--note", "\t"], "2", "--note 不能为空"),
-            # 等于当前版本 / 低于当前版本 / 历史里已存在的版本
-            (["0.8.1", "--title", "T", "--note", "N"], "1", "已存在于 CHANGELOG.json"),
-            (["0.7.5", "--title", "T", "--note", "N"], "1", "必须大于当前版本"),
-            (["0.8.1-beta.1", "--title", "T", "--note", "N"], "1", "必须大于当前版本"),
-            (["0.7.0", "--title", "T", "--note", "N"], "1", "已存在于 CHANGELOG.json"),
+            ([nv, "--title", "T", "--note", "\t"], "2", "--note 不能为空"),
+            # 等于当前版本（同时也在 releases 里）→ 重复
+            ([cur, "--title", "T", "--note", "N"], "1", "已存在于 CHANGELOG.json"),
+            # 低于当前版本、且不在 releases 里
+            ([lower, "--title", "T", "--note", "N"], "1", "必须大于当前版本"),
         ]
+        # 当前版本的预发布版（同核心号，语义上 < 当前版本）→ 也必须被拒
+        if pre_cand not in _released(data) and _vkey(pre_cand) <= _vkey(cur):
+            cases.append(([pre_cand, "--title", "T", "--note", "N"], "1", "必须大于当前版本"))
+        # 历史里已存在但低于当前版本的某个版本（若存在）
+        old = sorted((v for v in _released(data) if _vkey(v) < _vkey(cur)), key=_vkey)
+        if old:
+            cases.append(([old[-1], "--title", "T", "--note", "N"], "1", "已存在于 CHANGELOG.json"))
+
         for args, want_rc, want_msg in cases:
             rc, out, err = release(tmp, args)
             c.eq(str(rc), want_rc, "参数 %r 的退出码" % (args,))
@@ -169,18 +243,23 @@ def _(c):
 # --------------------------------------------------------------------------- #
 # 2. --dry-run：一个字节都不能落盘
 # --------------------------------------------------------------------------- #
-@case("release.sh --dry-run：不改任何文件、不提交、不打 tag，但打印将写入的版本记录")
+@case("release.sh --dry-run：不改任何文件、不提交、不打 tag，但打印将写入的版本记录（versionCode = 当前+1）")
 def _(c):
+    data = baseline()
+    nv = next_version(data, 1)
+    want_code = int(data["versionCode"]) + 1
     tmp = make_repo()
     try:
         before = snapshot(tmp)
         rc, out, err = release(
-            tmp, ["0.9.0", "--title", "预演标题", "--note", "预演描述一", "--note", "预演描述二", "--dry-run"]
+            tmp, [nv, "--title", "预演标题", "--note", "预演描述一", "--note", "预演描述二", "--dry-run"]
         )
         c.eq(rc, 0, "--dry-run 退出码（stderr=%s）" % err.strip()[-200:])
         c.eq(snapshot(tmp), before, "--dry-run 不得改动任何文件")
         c.ok("预演标题" in out and "预演描述二" in out, "--dry-run 应打印将要写入的版本记录")
-        c.ok("versionCode=5" in out, "--dry-run 应打印 versionCode+1（期望 versionCode=5）")
+        c.ok("versionCode=%d" % want_code in out,
+             "--dry-run 应打印 versionCode+1（期望 versionCode=%d，基线 versionCode=%s）" % (want_code, data["versionCode"]))
+        c.ok(nv in out, "--dry-run 应打印新版本号 %s" % nv)
         rc, out, _ = git(tmp, "status", "--porcelain")
         c.eq(out.strip(), "", "--dry-run 后工作区应干净")
     finally:
@@ -190,14 +269,14 @@ def _(c):
 # --------------------------------------------------------------------------- #
 # 3. 回滚属性（历史 bug 2f35194：先写后备份 → 无法回滚）
 # --------------------------------------------------------------------------- #
-def _assert_rolled_back(c, tmp, before_bytes, label):
+def _assert_rolled_back(c, tmp, before_bytes, label, nv):
     c.eq(read_changelog(tmp), before_bytes, "%s：CHANGELOG.json 必须回滚成字节级原样" % label)
     rc, out, _ = git(tmp, "diff", "--quiet", "--", "CHANGELOG.json")
     c.eq(rc, 0, "%s：git diff 里 CHANGELOG.json 应无改动" % label)
-    data = json.loads(read_changelog(tmp).decode("utf-8"))
+    data = read_changelog_json(tmp)
     c.ok(
-        all(r["version"] != "0.9.0" for r in data["releases"]) and data["version"] != "0.9.0",
-        "%s：不得留下半截版本 v0.9.0" % label,
+        all(str(r["version"]) != nv for r in data["releases"]) and str(data["version"]) != nv,
+        "%s：不得留下半截版本 v%s" % (label, nv),
     )
     rc, out, _ = git(tmp, "rev-list", "--count", "HEAD")
     c.eq(out.strip(), "1", "%s：不得产生提交" % label)
@@ -207,32 +286,30 @@ def _assert_rolled_back(c, tmp, before_bytes, label):
 
 @case("release.sh 回滚：第 2 步自测失败 → CHANGELOG.json 字节级还原、无半截版本/提交/tag")
 def _(c):
+    nv = next_version(baseline(), 1)
     tmp = make_repo(test_script=STUB_TEST_FAIL)
     try:
         before = read_changelog(tmp)
-        rc, out, err = release(
-            tmp, ["0.9.0", "--title", "回滚用例", "--note", "n1", "--no-build", "--no-push"]
-        )
+        rc, out, err = release(tmp, [nv, "--title", "回滚用例", "--note", "n1", "--no-build", "--no-push"])
         c.ok(rc != 0, "自测失败时 release.sh 应非 0 退出（实际 %d）" % rc)
         c.ok("已回滚" in err, "应提示已回滚 CHANGELOG.json，实际 stderr：%s" % err.strip()[-200:])
-        _assert_rolled_back(c, tmp, before, "step2 失败")
+        _assert_rolled_back(c, tmp, before, "step2 失败", nv)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 @case("release.sh 回滚：GRADLE=/nonexistent（构建段失败，CHANGELOG 早已写入）→ 字节级还原、无半截版本/提交/tag")
 def _(c):
+    nv = next_version(baseline(), 1)
     tmp = make_repo()
     try:
         before = read_changelog(tmp)
         rc, out, err = release(
-            tmp,
-            ["0.9.0", "--title", "回滚用例2", "--note", "n1", "--no-push"],
-            env={"GRADLE": "/nonexistent/gradle"},
+            tmp, [nv, "--title", "回滚用例2", "--note", "n1", "--no-push"], env={"GRADLE": "/nonexistent/gradle"}
         )
         c.ok(rc != 0, "gradle 缺失时应非 0 退出（实际 %d）" % rc)
         c.ok("找不到 gradle" in err, "应提示找不到 gradle，实际 stderr：%s" % err.strip()[-200:])
-        _assert_rolled_back(c, tmp, before, "gradle 缺失")
+        _assert_rolled_back(c, tmp, before, "gradle 缺失", nv)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -242,42 +319,41 @@ def _(c):
 # --------------------------------------------------------------------------- #
 @case("release.sh 成功路径（--no-build --no-push）：versionCode+1 / releases 倒序 / date=YYYY-MM-DD / commit+tag / ChangelogData 同步")
 def _(c):
+    old = baseline()
+    nv = next_version(old, 1)
+    want_code = int(old["versionCode"]) + 1
     tmp = make_repo()
     try:
-        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
-            old = json.load(f)
         old_bytes = read_changelog(tmp)
         rc, rel_out, err = release(
             tmp,
-            ["0.9.0", "--title", "成功路径", "--note", "描述一", "--note", "描述二", "--no-build", "--no-push"],
+            [nv, "--title", "成功路径", "--note", "描述一", "--note", "描述二", "--no-build", "--no-push"],
         )
         c.eq(rc, 0, "成功路径退出码（stderr=%s）" % err.strip()[-300:])
-        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
-            new = json.load(f)
+        new = read_changelog_json(tmp)
 
-        c.eq(new["version"], "0.9.0", "顶层 version")
-        c.eq(new["versionCode"], old["versionCode"] + 1, "versionCode 必须 +1")
+        c.eq(new["version"], nv, "顶层 version")
+        c.eq(new["versionCode"], want_code, "versionCode 必须 +1（基线 %s）" % old["versionCode"])
         c.eq(len(new["releases"]), len(old["releases"]) + 1, "releases 条数 +1")
         top = new["releases"][0]
-        c.eq(top["version"], "0.9.0", "新版本应插到最顶")
+        c.eq(top["version"], nv, "新版本应插到最顶")
         c.eq(top["title"], "成功路径", "标题")
         c.eq(top["notes"], ["描述一", "描述二"], "notes 顺序与内容")
         today = datetime.date.today().strftime("%Y-%m-%d")
         c.ok(re.fullmatch(r"\d{4}-\d{2}-\d{2}", top["date"]) is not None, "date 必须是 YYYY-MM-DD")
         c.eq(top["date"], today, "date 应为今天")
         # 倒序
-        keys = [version_key(r["version"]) for r in new["releases"]]
+        keys = [_vkey(r["version"]) for r in new["releases"]]
         c.ok(keys == sorted(keys, reverse=True), "releases 必须按版本号从新到旧：%r" % [r["version"] for r in new["releases"]])
         c.eq(len({r["version"] for r in new["releases"]}), len(new["releases"]), "版本号不得重复")
         # 老条目原样保留
         c.eq(new["releases"][1:], old["releases"], "历史 release 条目不得被改写")
         c.ok(read_changelog(tmp) != old_bytes, "CHANGELOG.json 应被真实改写")
-        c.ok(read_changelog(tmp).endswith(b"}\n") or read_changelog(tmp).endswith(b"}"), "JSON 结尾格式")
         # commit + tag
-        rc, out, _ = git(tmp, "tag", "-l", "v0.9.0")
-        c.eq(out.strip(), "v0.9.0", "必须打 tag v0.9.0")
+        rc, out, _ = git(tmp, "tag", "-l", "v" + nv)
+        c.eq(out.strip(), "v" + nv, "必须打 tag v%s" % nv)
         rc, out, _ = git(tmp, "log", "-1", "--pretty=%s")
-        c.eq(out.strip(), "release: v0.9.0 成功路径", "提交标题")
+        c.eq(out.strip(), "release: v%s 成功路径" % nv, "提交标题")
         rc, out, _ = git(tmp, "log", "-1", "--pretty=%b")
         c.ok("描述一" in out and "描述二" in out, "提交正文应包含全部 notes，实际：%r" % out)
         rc, out, _ = git(tmp, "status", "--porcelain")
@@ -293,42 +369,82 @@ def _(c):
 
 @case("release.sh 连续两次发版：versionCode 逐次 +1、仍倒序、版本号不重复；重复同版本第二次被拒")
 def _(c):
+    base = baseline()
+    nv1 = next_version(base, 1)
+    base_after_first = dict(base)
+    base_after_first["version"] = nv1
+    base_after_first["releases"] = [{"version": nv1}] + list(base["releases"])
+    nv2 = next_version(base_after_first, 1)
+    want_code = int(base["versionCode"]) + 2
     tmp = make_repo()
     try:
-        rc, out, err = release(tmp, ["0.9.0", "--title", "第一次", "--note", "a", "--no-build", "--no-push"])
-        c.eq(rc, 0, "第一次发版（%s）" % err.strip()[-200:])
-        rc, out, err = release(tmp, ["0.10.0", "--title", "第二次", "--note", "b", "--no-build", "--no-push"])
-        c.eq(rc, 0, "第二次发版（%s）" % err.strip()[-200:])
-        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
-            data = json.load(f)
-        c.eq(data["version"], "0.10.0", "版本号比较必须按数值（0.10.0 > 0.9.0）")
-        c.eq(data["versionCode"], 6, "两次发版后 versionCode 应 +2")
-        c.eq([r["version"] for r in data["releases"][:2]], ["0.10.0", "0.9.0"], "最新两条顺序")
-        keys = [version_key(r["version"]) for r in data["releases"]]
+        rc, out, err = release(tmp, [nv1, "--title", "第一次", "--note", "a", "--no-build", "--no-push"])
+        c.eq(rc, 0, "第一次发版 v%s（%s）" % (nv1, err.strip()[-200:]))
+        rc, out, err = release(tmp, [nv2, "--title", "第二次", "--note", "b", "--no-build", "--no-push"])
+        c.eq(rc, 0, "第二次发版 v%s（%s）" % (nv2, err.strip()[-200:]))
+        data = read_changelog_json(tmp)
+        c.eq(data["version"], nv2, "最新版本应为 %s" % nv2)
+        c.eq(data["versionCode"], want_code, "两次发版后 versionCode 应 +2（基线 %s）" % base["versionCode"])
+        c.eq([r["version"] for r in data["releases"][:2]], [nv2, nv1], "最新两条顺序")
+        keys = [_vkey(r["version"]) for r in data["releases"]]
         c.ok(keys == sorted(keys, reverse=True), "倒序不变量")
         c.eq(len({r["version"] for r in data["releases"]}), len(data["releases"]), "版本号不重复")
         before = read_changelog(tmp)
-        rc, out, err = release(tmp, ["0.10.0", "--title", "重复", "--note", "c", "--no-build", "--no-push"])
+        rc, out, err = release(tmp, [nv2, "--title", "重复", "--note", "c", "--no-build", "--no-push"])
         c.ok(rc == 1, "重复版本应被拒（实际 %d）" % rc)
         c.ok("已存在于 CHANGELOG.json" in (out + err), "重复版本提示")
         c.eq(read_changelog(tmp), before, "被拒后文件字节不变")
         rc, out, _ = git(tmp, "tag", "-l")
-        c.eq(sorted(out.split()), ["v0.10.0", "v0.9.0"], "tag 集合")
+        c.eq(sorted(out.split()), sorted(["v" + nv1, "v" + nv2]), "tag 集合")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh 版本号按数值比较（0.10.0 > 0.9.0，不被字典序骗）—— 用自造基准，不依赖仓库当前版本")
+def _(c):
+    # 自造一份「卡在 0.9.0」的基准：必须接受 0.10.0 且排到 0.9.0 之前、0.9.1 排在两者之间
+    fake = {
+        "version": "0.9.0",
+        "versionCode": 7,
+        "releases": [
+            {"version": "0.9.0", "date": "2026-01-01", "title": "九", "notes": ["n"]},
+            {"version": "0.8.0", "date": "2025-12-01", "title": "八", "notes": ["n"]},
+        ],
+    }
+    tmp = make_repo(changelog=fake)
+    try:
+        rc, out, err = release(tmp, ["0.10.0", "--title", "十", "--note", "n", "--no-build", "--no-push"])
+        c.eq(rc, 0, "0.10.0 应被接受（%s）" % err.strip()[-200:])
+        data = read_changelog_json(tmp)
+        c.eq(data["version"], "0.10.0", "当前版本")
+        c.eq(data["versionCode"], 8, "versionCode 7 → 8")
+        c.eq([r["version"] for r in data["releases"]], ["0.10.0", "0.9.0", "0.8.0"], "数值序：0.10.0 在 0.9.0 之前")
+
+        rc, out, err = release(tmp, ["0.10.1", "--title", "补丁", "--note", "n", "--no-build", "--no-push"])
+        c.eq(rc, 0, "0.10.1 应被接受（%s）" % err.strip()[-200:])
+        data = read_changelog_json(tmp)
+        c.eq([r["version"] for r in data["releases"]], ["0.10.1", "0.10.0", "0.9.0", "0.8.0"],
+             "数值序：0.10.1 > 0.10.0 > 0.9.0")
+        c.eq(data["versionCode"], 9, "versionCode 8 → 9")
+        # 0.9.1 比现在的当前版本 0.10.1 小，必须被拒
+        rc, out, err = release(tmp, ["0.9.1", "--title", "倒退", "--note", "n", "--no-build", "--no-push"])
+        c.ok(rc == 1, "低于当前版本 0.10.1 的 0.9.1 必须被拒（实际 %d）" % rc)
+        c.ok("必须大于当前版本" in (out + err), "应提示必须大于当前版本")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 @case("release.sh 参数里的引号/反斜杠/换行/中文原样写进 CHANGELOG.json（JSON 往返不丢不改）")
 def _(c):
+    nv = next_version(baseline(), 1)
     tmp = make_repo()
     try:
         title = '标题 "引号" \\ 反斜杠 与\t制表'
         n1 = '第一行\n第二行 "quoted" \\n 不是转义'
         n2 = "中文 · 全角，标点；以及 emoji 🚀"
-        rc, out, err = release(tmp, ["0.9.0", "--title", title, "--note", n1, "--note", n2, "--no-build", "--no-push"])
+        rc, out, err = release(tmp, [nv, "--title", title, "--note", n1, "--note", n2, "--no-build", "--no-push"])
         c.eq(rc, 0, "特殊字符发版退出码（%s）" % err.strip()[-300:])
-        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
-            data = json.load(f)
+        data = read_changelog_json(tmp)
         c.eq(data["releases"][0]["title"], title, "标题往返一致")
         c.eq(data["releases"][0]["notes"], [n1, n2], "notes 往返一致")
     finally:
