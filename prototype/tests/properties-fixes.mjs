@@ -54,33 +54,53 @@ async function connectOrLaunch() {
   let list = null;
   try { list = await getJson(`http://127.0.0.1:${port}/json/list`); } catch (_) {}
 
+  const hasReadyPage = arr => Array.isArray(arr) && arr.some(t => t.type === 'page' && t.webSocketDebuggerUrl);
   let proc = null;
   let tmpDir = null;
-  if (!list) {
+  if (!hasReadyPage(list)) {
     const browser = findBrowser();
     if (!browser) {
       console.error('未检测到 CDP 端口 ' + port + '，也未找到本机 Chrome/Edge');
       process.exit(2);
     }
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ce2apk-prop-fixes-'));
     const url = pathToFileURL(INDEX_HTML).href;
-    proc = spawn(browser, [
-      '--headless=new',
-      '--disable-gpu',
-      '--no-sandbox',
-      `--remote-debugging-port=${port}`,
-      '--window-size=1280,960',
-      `--user-data-dir=${tmpDir}`,
-      url,
-    ], { stdio: 'ignore' });
-    for (let i = 0; i < 40 && !list; i++) {
-      await sleep(250);
-      try { list = await getJson(`http://127.0.0.1:${port}/json/list`); } catch (_) {}
+    let lastStderr = '';
+    for (let attempt = 1; attempt <= 2 && !hasReadyPage(list); attempt++) {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ce2apk-prop-fixes-'));
+      let exited = false;
+      let errBuf = '';
+      proc = spawn(browser, [
+        '--headless=new',
+        '--disable-gpu',
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        '--disable-background-networking',
+        `--remote-debugging-port=${port}`,
+        '--window-size=1280,960',
+        `--user-data-dir=${tmpDir}`,
+        url,
+      ], { stdio: ['ignore', 'ignore', 'pipe'] });
+      proc.stderr.on('data', d => { errBuf = (errBuf + d.toString()).slice(-1000); });
+      proc.on('exit', () => { exited = true; });
+      for (let i = 0; i < 60 && !hasReadyPage(list) && !exited; i++) {
+        await sleep(300);
+        try { list = await getJson(`http://127.0.0.1:${port}/json/list`); } catch (_) { list = null; }
+      }
+      if (!hasReadyPage(list)) {
+        lastStderr = errBuf.trim();
+        try { proc.kill('SIGKILL'); } catch (_) {}
+        await sleep(300);
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+        proc = null;
+        tmpDir = null;
+        list = null;
+      }
     }
-    if (!list) {
-      if (proc) proc.kill('SIGKILL');
-      if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-      console.error('启动 headless 浏览器后未能连接 CDP 端口 ' + port);
+    if (!hasReadyPage(list)) {
+      console.error('启动 headless 浏览器后未能连接 CDP 端口 ' + port + (lastStderr ? '\nstderr: ' + lastStderr : ''));
       process.exit(2);
     }
   }
