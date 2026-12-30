@@ -88,6 +88,22 @@ done
 
 TODAY="$(date +%F)"
 
+# 先备份原始 CHANGELOG.json（在写入之前），任何一步失败都回滚
+if [[ "$DRY_RUN" != "1" ]]; then
+    BACKUP="$(mktemp)"
+    cp "$ROOT/CHANGELOG.json" "$BACKUP"
+    DONE=0
+    cleanup() {
+        local rc=$?
+        if [[ "$DONE" != "1" && -f "$BACKUP" ]]; then
+            cp "$BACKUP" "$ROOT/CHANGELOG.json"
+            echo "失败（rc=$rc）：已回滚 CHANGELOG.json" >&2
+        fi
+        rm -f "$BACKUP"
+    }
+    trap cleanup EXIT
+fi
+
 echo "== [1/5] 校验并写入 CHANGELOG.json（v$VERSION）"
 PYTHONIOENCODING=utf-8 "$PY" - "$ROOT/CHANGELOG.json" "$VERSION" "$TITLE" "$TODAY" "$DRY_RUN" "${NOTES[@]}" <<'PY'
 import json, re, sys
@@ -133,19 +149,6 @@ if [[ "$DRY_RUN" == "1" ]]; then
     echo "[dry-run] 校验项通过（版本格式 / 未重复 / 大于当前版本）。未做任何修改。"
     exit 0
 fi
-
-BACKUP="$(mktemp)"
-cp "$ROOT/CHANGELOG.json" "$BACKUP"
-DONE=0
-cleanup() {
-    local rc=$?
-    if [[ "$DONE" != "1" && -f "$BACKUP" ]]; then
-        cp "$BACKUP" "$ROOT/CHANGELOG.json"
-        echo "失败（rc=$rc）：已回滚 CHANGELOG.json" >&2
-    fi
-    rm -f "$BACKUP"
-}
-trap cleanup EXIT
 
 echo "== [2/5] 运行 VersionHistory 自测"
 bash "$ROOT/patcher/core/test_version.sh"
