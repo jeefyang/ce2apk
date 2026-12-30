@@ -206,5 +206,8 @@ else
     git push origin "$BRANCH"
     git push origin "v${VERSION}"
     echo "已推送 $BRANCH 与 tag v${VERSION}"
+    echo "GitHub Actions 会自动构建并创建 Release："
+    echo "  https://github.com/jeefyang/ce2apk/actions/workflows/ci.yml"
+    echo "  https://github.com/jeefyang/ce2apk/releases/tag/v${VERSION}（构建完成后出现，约 2-3 分钟）"
 fi
 DONE=1
