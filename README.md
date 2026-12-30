@@ -35,7 +35,14 @@
 
 - 构建打包器 App 时，Gradle 直接读取 `CHANGELOG.json` 写入 `versionName` / `versionCode`，并把文件同步到 APK 的 `assets/changelog.json`，无需改两处。
 - App 内「5. 版本记录（更新日志）」卡片会列出全部版本号与更新描述，按版本号从新到旧排序，并标出当前安装版本。
-- 发新版本：在 `releases` 里加一条、把顶层 `version` / `versionCode` 同步改掉，然后构建即可。
+- 发新版本用一键脚本（改版本记录 → 自测 → 构建 App → 同步 dist → commit + tag → push）：
+
+```bash
+bash tools/release.sh 0.7.1 --title "版本标题" --note "更新描述1" --note "更新描述2"
+# 选项：--dry-run 只校验不落盘；--no-build 跳过构建；--no-push 不推送
+```
+
+任一步失败会自动回滚 `CHANGELOG.json`；脚本说明见 `tools/release.sh --help`。
 
 ## 构建
 

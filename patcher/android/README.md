@@ -155,4 +155,4 @@ adb shell rm /data/local/tmp/m6-app-main.png
 - **App 内展示**：标题栏显示 `v0.7.0`；底部新增「5. 版本记录（更新日志）」卡片，后台读取 `assets/changelog.json`，由 `patcher/core/src/com/ce2apk/patcher/VersionHistory.java`（纯 Java，自带极简 JSON 解析）解析并按语义化版本号**从新到旧**排序，列出全部版本号、日期、标题与更新描述，当前安装版本标绿「当前」并描边高亮。
 - **自测**：`bash patcher/core/test_version.sh`（36 断言：解析、倒序、版本比较、转义、非法输入、根 `CHANGELOG.json` 自洽性）。
 - **实测**：`emulator-5554`（1080×2340）安装 v0.7.0 后截图 `docs/screenshots/v070-version-history.png`，日志 `[版本] 已加载 2 条版本记录，当前 v0.7.0`。
-- **发新版流程**：在 `CHANGELOG.json` 的 `releases` 顶部加一条、同步改顶层 `version` / `versionCode` → `gradle assembleDebug` 即可。
+- **发新版流程**：`bash tools/release.sh <X.Y.Z> --title "标题" --note "描述"...`（改 `CHANGELOG.json` → 自测 → 构建 → 同步 `dist/` → commit + tag → push；失败自动回滚）。
