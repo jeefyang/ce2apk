@@ -8,10 +8,11 @@ public final class ChangelogData {
     private ChangelogData() {}
 
     /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
-    public static final String VERSION = "0.8.2";
+    public static final String VERSION = "0.8.3";
 
     /** 全部版本号，从新到旧。 */
     public static final String[] VERSIONS = {
+            "0.8.3",
             "0.8.2",
             "0.8.1",
             "0.8.0",
@@ -26,10 +27,12 @@ public final class ChangelogData {
             "2026-12-30",
             "2026-12-30",
             "2026-12-30",
+            "2026-12-30",
     };
 
     /** 每个版本的标题。 */
     public static final String[] TITLES = {
+            "PC 全量打包器：多 ABI / 去 final / 动态全量 Boot",
             "属性测试全覆盖 + 应用图标",
             "统一签名，修复在线更新无法覆盖安装",
             "在线更新、版本号产物名与注入端版本记录",
@@ -39,6 +42,11 @@ public final class ChangelogData {
 
     /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
     public static final String[][] NOTES = {
+            {
+                    "PC 侧 tools/m0 升级为全量打包器：PatchTool 支持多 --so 按 ELF 自动注入 lib/<abi>/libutil.so；payload 新增 x86 的 libscan-x86.so；run.sh 按原包 ABI 自动注入全部匹配载荷",
+                    "新增 DexDefinal 清除 final Application 的 ACC_FINAL 并重算 dex 校验和；dynboot.sh 输出全量动态 Boot dex（含 Overlay/UI/Native）",
+                    "4 个 GBA 模拟器实测：Retra / Lemuroid / mGBA 0.3 在模拟器装起并 [overlay] mounted 挂上 CE 球与面板；mGBA 0.9（arm64-only）打包自检通过",
+            },
             {
                     "把曾经修过的漏洞/缺陷转化为属性测试：新增 payload/java RegressionPropertiesTest（29,660 断言）、patcher/core PatcherPropertyTest（12,847 断言）、core Java ScanProperties + core C test_properties + payload native test_host、prototype 历史修复点属性测试（31 条）、tools 属性测试（29 项），CI 全部接入",
                     "属性测试暴露并修复：core Java 引擎 i64 越界写入、BETWEEN/再次扫描整数参数截断、差值溢出误命中、浮点差值参数校验；版本排序预发布口径、release.sh 空白 --note 校验、release_notes 下载文件名带版本号；prototype parseInputValue 严格校验与 hideKeypad 状态清理",

@@ -1,7 +1,17 @@
 {
-  "version": "0.8.2",
-  "versionCode": 5,
+  "version": "0.8.3",
+  "versionCode": 6,
   "releases": [
+    {
+      "version": "0.8.3",
+      "date": "2026-12-30",
+      "title": "PC 全量打包器：多 ABI / 去 final / 动态全量 Boot",
+      "notes": [
+        "PC 侧 tools/m0 升级为全量打包器：PatchTool 支持多 --so 按 ELF 自动注入 lib/<abi>/libutil.so；payload 新增 x86 的 libscan-x86.so；run.sh 按原包 ABI 自动注入全部匹配载荷",
+        "新增 DexDefinal 清除 final Application 的 ACC_FINAL 并重算 dex 校验和；dynboot.sh 输出全量动态 Boot dex（含 Overlay/UI/Native）",
+        "4 个 GBA 模拟器实测：Retra / Lemuroid / mGBA 0.3 在模拟器装起并 [overlay] mounted 挂上 CE 球与面板；mGBA 0.9（arm64-only）打包自检通过"
+      ]
+    },
     {
       "version": "0.8.2",
       "date": "2026-12-30",

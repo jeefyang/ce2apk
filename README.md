@@ -7,7 +7,7 @@
 > 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。
 > 目标场景：非联网的模拟器（GBA / PSP）与单机游戏（Unity / 原生 / Godot）。
 
-当前版本：**v0.8.2**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
+当前版本：**v0.8.3**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
 
 ## 仓库结构
 
