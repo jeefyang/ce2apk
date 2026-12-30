@@ -1,7 +1,16 @@
 {
-  "version": "0.8.0",
-  "versionCode": 3,
+  "version": "0.8.1",
+  "versionCode": 4,
   "releases": [
+    {
+      "version": "0.8.1",
+      "date": "2026-12-30",
+      "title": "统一签名，修复在线更新无法覆盖安装",
+      "notes": [
+        "Patcher App 本地构建与 GitHub Actions 构建统一使用仓库内置签名（tools/m0/ce2apk.jks），在线更新下载的 Release APK 可直接覆盖安装升级",
+        "修复：从 GitHub 下载更新包后系统安装器签名不一致（旧版 CI 用临时 debug 证书，INSTALL_FAILED_UPDATE_INCOMPATIBLE）；v0.8.0 及更早从 Release 装的用户需卸载重装一次，此后的版本可在线覆盖升级"
+      ]
+    },
     {
       "version": "0.8.0",
       "date": "2026-12-30",

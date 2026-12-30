@@ -47,6 +47,27 @@ android {
         shaders = false
     }
 
+    signingConfigs {
+        ce2apk {
+            // 仓库内置测试签名（与 PC 侧 tools/m0 共用同一把 key）：
+            // 本地构建与 GitHub Actions 构建签名一致，在线更新下载的 APK 才能直接覆盖安装。
+            storeFile rootProject.file('../../tools/m0/ce2apk.jks')
+            storePassword 'android'
+            keyAlias 'ce2apk'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.ce2apk
+        }
+        release {
+            signingConfig signingConfigs.ce2apk
+            minifyEnabled false
+        }
+    }
+
     packaging {
         resources {
             excludes += ['/META-INF/{AL2.0,LGPL2.1}']

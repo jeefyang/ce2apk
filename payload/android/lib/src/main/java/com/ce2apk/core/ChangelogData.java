@@ -8,10 +8,11 @@ public final class ChangelogData {
     private ChangelogData() {}
 
     /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
-    public static final String VERSION = "0.8.0";
+    public static final String VERSION = "0.8.1";
 
     /** 全部版本号，从新到旧。 */
     public static final String[] VERSIONS = {
+            "0.8.1",
             "0.8.0",
             "0.7.0",
             "0.6.0",
@@ -22,10 +23,12 @@ public final class ChangelogData {
             "2026-12-30",
             "2026-12-30",
             "2026-12-30",
+            "2026-12-30",
     };
 
     /** 每个版本的标题。 */
     public static final String[] TITLES = {
+            "统一签名，修复在线更新无法覆盖安装",
             "在线更新、版本号产物名与注入端版本记录",
             "版本追踪与更新日志",
             "M6/M7 打包器 App 基线",
@@ -33,6 +36,10 @@ public final class ChangelogData {
 
     /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
     public static final String[][] NOTES = {
+            {
+                    "Patcher App 本地构建与 GitHub Actions 构建统一使用仓库内置签名（tools/m0/ce2apk.jks），在线更新下载的 Release APK 可直接覆盖安装升级",
+                    "修复：从 GitHub 下载更新包后系统安装器签名不一致（旧版 CI 用临时 debug 证书，INSTALL_FAILED_UPDATE_INCOMPATIBLE）；v0.8.0 及更早从 Release 装的用户需卸载重装一次，此后的版本可在线覆盖升级",
+            },
             {
                     "Patcher App 新增「6. 在线更新」：自动查询 GitHub 最新 Release（含发布说明），发现新版本可一键从 GitHub 下载 APK 并调起系统安装器升级",
                     "打包产物文件名带版本号：dist/CE2APK-Patcher-v0.8.0.apk、dist/CE2APK-Game-v0.8.0-arm64-test.apk；Patcher 打包输出名也带版本号（<原名>-patched-v0.8.0-<时间>.apk）",
