@@ -196,7 +196,11 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          git fetch --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          # tag 触发时 checkout 已经把该 tag 拉到本地了；手动 dispatch 的旧 tag 需要补拉
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "本地没有 tag $TAG，向远端补拉"
+            git fetch --depth 1 --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG"
+          fi
           if git show "$TAG:CHANGELOG.json" > CHANGELOG.tag.json 2>/dev/null; then
             echo "已从 tag $TAG 取出 CHANGELOG.json"
           else
