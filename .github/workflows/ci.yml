@@ -43,11 +43,17 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JDK_VERSION }}
 
-      - name: 安装 Android cmdline-tools
-        uses: android-actions/setup-android@v3
-
-      - name: 安装 platform 35 与 build-tools 35.0.1
-        run: sdkmanager "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+      - name: 安装 Android SDK 组件（用 runner 自带 SDK）
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "SDK=$SDK"
+          ls "$SDK"
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ]; then SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"; fi
+          echo "sdkmanager=$SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
 
       - name: 运行核心自测
         env:
@@ -73,11 +79,17 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JDK_VERSION }}
 
-      - name: 安装 Android cmdline-tools
-        uses: android-actions/setup-android@v3
-
-      - name: 安装 platform 35 与 build-tools 35.0.1
-        run: sdkmanager "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+      - name: 安装 Android SDK 组件（用 runner 自带 SDK）
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "SDK=$SDK"
+          ls "$SDK"
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ]; then SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"; fi
+          echo "sdkmanager=$SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
 
       - name: 启用 Gradle 缓存（wrapper 8.11.1）
         uses: gradle/actions/setup-gradle@v4
@@ -91,8 +103,10 @@ jobs:
         run: |
           set -euo pipefail
           APK=patcher/android/app/build/outputs/apk/debug/app-debug.apk
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          AAPT2="$SDK/build-tools/$ANDROID_BUILD_TOOLS/aapt2"
           ls -la "$APK"
-          "$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS/aapt2" dump badging "$APK" | head -1 | tee badging.txt
+          "$AAPT2" dump badging "$APK" | head -1 | tee badging.txt
           python3 - <<'PY'
           import json, re, sys
           data = json.load(open("CHANGELOG.json", encoding="utf-8"))
@@ -112,7 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           APK=patcher/android/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS/aapt2" dump resources "$APK" >/dev/null
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          "$SDK/build-tools/$ANDROID_BUILD_TOOLS/aapt2" dump resources "$APK" >/dev/null
           python3 - "$APK" <<'PY'
           import sys, zipfile, json
           with zipfile.ZipFile(sys.argv[1]) as z:
