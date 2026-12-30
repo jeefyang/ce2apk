@@ -20,7 +20,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import ROOT, case, run  # noqa: E402
+from harness import ROOT, _norm_path, case, find_java, run  # noqa: E402
 
 SCRIPT = os.path.join("tools", "pack_pc_tool.py")
 
@@ -56,6 +56,36 @@ MUST_NOT_HAVE_PARTS = ("/tools/m0/build/", "/dist/", "/compat/", "__pycache__", 
 def current_version():
     with open(os.path.join(ROOT, "CHANGELOG.json"), encoding="utf-8") as f:
         return str(json.load(f)["version"])
+
+
+def usable_jdk():
+    """找一个**真实可用**的 JDK 根目录，供解压目录里的脚本跑调。
+
+    为什么要它：`tools/m0/run.sh` 的 JDK 默认值是 Windows 本机路径（/d/Program Files/...），
+    Linux runner 上没有它 → run.sh 在校验阶段就先报「找不到 …/bin/java」，
+    走不到我们想断言的「找不到 SDK/zipalign」那一步（上一版测试就在这里假设了 Windows 本机环境挂掉）。
+    候选顺序：$JAVA_HOME（CI 里 actions/setup-java 会给）→ PATH 里的 javac 推出 JDK 根 → 本机常见安装位置；
+    要求 <jdk>/bin/java(.exe) 真的存在。都没有就返回 None（调用方走兼容断言）。
+    """
+    cands = []
+    jh = os.environ.get("JAVA_HOME")
+    if jh:
+        cands.append(jh)
+    j = find_java() or ""
+    if j:
+        cands.append(os.path.dirname(os.path.dirname(j)))
+    cands += [
+        "/d/Program Files/Eclipse Adoptium/jdk-21.0.6.7-hotspot",
+        "/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot",
+    ]
+    for cand in cands:
+        if not cand:
+            continue
+        root = _norm_path(cand).replace("\\", "/").rstrip("/")
+        for exe in ("java", "java.exe"):
+            if os.path.isfile(root + "/bin/" + exe):
+                return root
+    return None
 
 
 def pack(out_dir, *extra, env=None):
@@ -206,11 +236,23 @@ def _(c):
         c.eq(rc, 2, "缺 JDK 时 build.sh 应 exit 2（实际 %d）" % rc)
         c.ok("/nonexistent-jdk/bin/javac" in (out + err), "应报出找不到的 javac 路径：%r" % (out + err).strip()[-200:])
         c.ok("JDK=" in (out + err), "应提示用 JDK=... 覆盖")
+        # run.sh：显式给一个真实可用的 JDK，这样才会走到「找不到 SDK/zipalign」那一步
+        # （不给的话 Linux 上会先报缺 JDK —— 那是默认 JDK 是 Windows 路径的必然结果）
+        jdk = usable_jdk()
+        env2 = {"SDK": "/nonexistent-sdk"}
+        if jdk:
+            env2["JDK"] = jdk
         rc, out, err = run(["bash", "tools/m0/run.sh", "tools/m0/fixtures/game.apk", "out/x.apk"],
-                           cwd=base, env={"SDK": "/nonexistent-sdk"})
+                           cwd=base, env=env2)
+        msg = out + err
         c.ok(rc != 0, "缺 Android SDK 时 run.sh 应非 0（实际 %d）" % rc)
-        c.ok("zipalign" in (out + err) and "SDK=" in (out + err), "run.sh 应提示 SDK/zipalign 覆盖：%r"
-             % (out + err).strip()[-200:])
+        if jdk:
+            c.ok("zipalign" in msg and "SDK=" in msg and "/nonexistent-sdk" in msg,
+                 "run.sh 应报出找不到的 zipalign 并提示 SDK=... 覆盖（jdk=%s）：%r" % (jdk, msg.strip()[-220:]))
+        else:
+            # 本机连一个可用 JDK 都没有（例如没装 JDK 的 Linux runner）→ 先报缺 JDK，同样要求给覆盖提示
+            c.ok(("zipalign" in msg and "SDK=" in msg) or ("java" in msg and "JDK=" in msg),
+                 "run.sh 缺依赖时应给出覆盖提示（SDK/zipalign 或 JDK）：%r" % msg.strip()[-220:])
         # 解压出来的树里不该已经带了 build/out 产物
         c.ok(not os.path.exists(os.path.join(base, "tools", "m0", "build")), "包里不应带 tools/m0/build/")
         c.ok(not os.path.exists(os.path.join(base, "out")), "包里不应带 out/")
