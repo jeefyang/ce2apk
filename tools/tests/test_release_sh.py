@@ -39,6 +39,35 @@ set -euo pipefail
 cp "$1" "$2"
 echo "stub run ok -> $2"
 """
+STUB_GRADLE = """#!/usr/bin/env bash
+set -euo pipefail
+# 假 gradle：release.sh 只检查 app-debug.apk 存在（cwd = patcher/android）
+mkdir -p app/build/outputs/apk/debug
+printf 'FAKEAPK' > app/build/outputs/apk/debug/app-debug.apk
+echo "stub gradle ok: $*"
+"""
+
+
+def _copy_pack_inputs(tmp):
+    """release.sh 的 [4b/5] 会调 tools/pack_pc_tool.py，它需要这些输入（按真仓库复制）。"""
+    def cp(rel, is_dir=False):
+        src, dst = os.path.join(ROOT, rel), os.path.join(tmp, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if is_dir:
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+
+    cp("tools/pack_pc_tool.py")
+    for rel in ("dynboot.sh", "verify.sh", "ce2apk.jks", "README.md"):
+        cp(os.path.join("tools", "m0", rel))
+    cp(os.path.join("tools", "m0", "src"), True)
+    cp(os.path.join("payload", "java", "src"), True)
+    cp(os.path.join("payload", "android", "lib", "src", "main", "java", "com", "ce2apk", "ui"), True)
+    for rel in ("ce2apk_core.c", "ce2apk_core.h"):
+        cp(os.path.join("core", "c", rel))
+    for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+        cp(os.path.join("payload", "native", "out", "libscan-%s.so" % abi))
 
 
 # --------------------------------------------------------------------------- #
@@ -122,6 +151,7 @@ def make_repo(test_script=STUB_TEST, changelog=None):
         os.path.join(ROOT, "tools", "gen_changelog_java.py"),
         os.path.join(tmp, "tools", "gen_changelog_java.py"),
     )
+    _copy_pack_inputs(tmp)  # release.sh [4b/5] 的 PC 工具 zip 需要这些
     # stub 掉 JDK 自测与构建（release.sh 第 2/3 步）
     _w(os.path.join(tmp, "patcher", "core", "test_version.sh"), test_script)
     _w(os.path.join(tmp, "payload", "java", "test.sh"), STUB_TEST)
@@ -454,6 +484,66 @@ def _(c):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@case("release.sh 构建分支（假 gradle）：dist/ 出两个 APK + PC 工具 zip，SHA256SUMS 列三个且哈希对得上，且都不会被提交")
+def _(c):
+    nv = next_version(baseline(), 1)
+    tmp = make_repo()
+    try:
+        fake_gradle = os.path.join(tmp, "fake-gradle.sh")
+        _w(fake_gradle, STUB_GRADLE)
+        os.chmod(fake_gradle, 0o755)
+        rc, out, err = release(
+            tmp,
+            [nv, "--title", "构建分支", "--note", "n1", "--no-push"],
+            env={"GRADLE": fake_gradle, "SDK": "/d/android_sdk", "JAVA_HOME": "/tmp/fake-java-home"},
+        )
+        c.eq(rc, 0, "构建分支退出码（stderr=%s）" % err.strip()[-400:])
+        dist = os.path.join(tmp, "dist")
+        names = sorted(os.listdir(dist))
+        patcher = "CE2APK-Patcher-v%s.apk" % nv
+        game = "CE2APK-Game-v%s-arm64-test.apk" % nv
+        pczip = "ce2apk-pc-v%s.zip" % nv
+        for want in (patcher, game, pczip, "SHA256SUMS.txt"):
+            c.ok(want in names, "dist/ 应产出 %s（实际 %r）" % (want, names))
+        c.ok("PC 工具包" in out, "release.sh 应打印 PC 工具 zip 的产出信息")
+        # SHA256SUMS 列三个产物，哈希对得上
+        sums = os.path.join(dist, "SHA256SUMS.txt")
+        listed = {}
+        if os.path.isfile(sums):
+            with open(sums, encoding="utf-8") as f:
+                for ln in (l.strip() for l in f if l.strip()):
+                    parts = ln.split(None, 1)
+                    if len(parts) == 2:
+                        listed[parts[1].lstrip("*")] = parts[0]
+            c.eq(sorted(listed.keys()), sorted([patcher, game, pczip]), "SHA256SUMS 应恰好列三个产物")
+            for name, digest in listed.items():
+                with open(os.path.join(dist, name), "rb") as f:
+                    got = hashlib.sha256(f.read()).hexdigest()
+                c.eq(digest, got, "%s 的 sha256 与 SHA256SUMS 一致" % name)
+        # PC 工具 zip 是个真 zip，根前缀带版本号
+        if pczip in names:
+            import zipfile
+
+            with zipfile.ZipFile(os.path.join(dist, pczip)) as z:
+                names_in = z.namelist()
+            c.ok(len(names_in) >= 20, "PC 工具 zip 应有 >=20 个条目（实际 %d）" % len(names_in))
+            c.ok(all(n.startswith("ce2apk-pc-v%s/" % nv) for n in names_in),
+                 "PC 工具 zip 根前缀应为 ce2apk-pc-v%s/" % nv)
+        # 本地产物绝不入库（.gitignore + release.sh 里的 git rm --cached 兜底）
+        rc, out_g, _ = git(tmp, "ls-files", "dist")
+        tracked = [n for n in out_g.split() if n.endswith((".apk", ".zip")) or n.endswith("SHA256SUMS.txt")]
+        c.eq(tracked, [], "dist/ 里的本地产物不得被提交（git ls-files dist）")
+        # 工作区只剩 dist/ 里的本地产物（本地验证用，不入库；真仓库里它们被 .gitignore 盖住）
+        rc, out_g, _ = git(tmp, "status", "--porcelain")
+        dirty = [ln for ln in out_g.splitlines() if ln.strip() and not ln.strip().startswith("?? dist/")]
+        c.eq(dirty, [], "除 dist/ 里的本地产物外，工作区应干净（%r）" % out_g.strip()[:200])
+        # tag 打上了
+        rc, out_g, _ = git(tmp, "tag", "-l", "v" + nv)
+        c.eq(out_g.strip(), "v" + nv, "应打 tag v%s" % nv)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @case("release.sh 参数里的引号/反斜杠/换行/中文原样写进 CHANGELOG.json（JSON 往返不丢不改）")
 def _(c):
     nv = next_version(baseline(), 1)
@@ -477,10 +567,16 @@ def _(c):
         sh = f.read()
     c.ok('PATCHER_OUT="dist/CE2APK-Patcher-v${VERSION}.apk"' in sh, "release.sh 的 Patcher 产物名应带版本号")
     c.ok('GAME_OUT="dist/CE2APK-Game-v${VERSION}-arm64-test.apk"' in sh, "release.sh 的 Game 产物名应带版本号")
-    c.ok('sha256sum "$(basename "$PATCHER_OUT")" "$(basename "$GAME_OUT")" > SHA256SUMS.txt' in sh, "SHA256SUMS 应覆盖两个产物")
+    c.ok('PCZIP_OUT="dist/ce2apk-pc-v${VERSION}.zip"' in sh, "release.sh 的 PC 工具 zip 名应带版本号")
+    c.ok('sha256sum "$(basename "$PATCHER_OUT")" "$(basename "$GAME_OUT")" "$(basename "$PCZIP_OUT")" > SHA256SUMS.txt' in sh,
+         "SHA256SUMS 应覆盖三个产物（2 APK + PC 工具 zip）")
+    c.ok('"$ROOT/tools/pack_pc_tool.py" --out "$ROOT/dist"' in sh, "release.sh 应调 tools/pack_pc_tool.py 打 PC 工具 zip")
+    c.ok('for f in "$ROOT"/dist/ce2apk-pc-v*.zip' in sh, "应清理 dist/ 里旧版本号的 PC 工具 zip")
+    c.ok('git rm --cached --quiet --ignore-unmatch' in sh, "本地产物（含 zip）绝不入库：git add -A 后兜底踢出索引")
     c.ok(sh.count('for f in "$ROOT"/dist/CE2APK-Game-*.apk') == 1 and sh.count('for f in "$ROOT"/dist/CE2APK-Patcher-*.apk') == 1,
          "应清理 dist/ 里旧版本号的产物（各一处 nullglob 循环）")
     with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
         ci = f.read()
     c.ok('PATCHER="CE2APK-Patcher-v${VER}.apk"' in ci, "CI 的 Patcher 产物命名与 release.sh 一致")
     c.ok('GAME="CE2APK-Game-v${VER}-arm64-test.apk"' in ci, "CI 的 Game 产物命名与 release.sh 一致")
+    c.ok('PCZIP="ce2apk-pc-v${VER}.zip"' in ci, "CI 的 PC 工具 zip 命名与 release.sh 一致")

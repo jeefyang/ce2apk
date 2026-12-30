@@ -1,0 +1,35 @@
+【任务（pi 线）：把 PC 端打包工具做成 Release 附件（zip），并纳入 CI / Release】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+背景：Owner 问「PC 端工具呢」——目前 v0.8.3 的 GitHub Release 只有两个 APK；PC 端全量打包器（tools/m0 + payload 源码/so）只存在仓库里。需要让每次 Release 附带一个可直接下载使用的 PC 工具包 zip，仓库里也提供生成脚本。
+
+## 允许改的文件（不 commit/push）
+- 新增 `tools/pack_pc_tool.py`（或 .sh；推荐 python，跨平台）——纯打包脚本：把 PC 工具打进 zip
+- `.github/workflows/ci.yml`（build-apk job 里调用打包脚本产出 `stage/ce2apk-pc-v<VER>.zip`，Release 资产包含它，SHA256SUMS 也包含它）
+- `tools/release.sh`（本地发版也生成 `dist/ce2apk-pc-v<VER>.zip` 并 SHA256SUMS 含它）
+- `tools/ci/release_notes.py`（下载列表加 PC 工具 zip 说明）
+- `tools/tests/**`（更新跨文件一致性断言：release_notes 下载名 == CI stage 名 == 本地 dist 名/打包脚本产物名；ci.yml 静态检查等）
+- 文档：`README.md`、`tools/m0/README.md`、`dist/README.md`（说明 PC 工具 zip 在哪下、怎么用）
+
+## zip 内容要求（解压后可直接按 README 跑）
+根目录一层 `ce2apk-pc-v<VER>/`，里面保持仓库相对路径（脚本用 `dirname ../..` 找 ROOT）：
+- `tools/m0/`：`build.sh`、`run.sh`、`dynboot.sh`、`verify.sh`、`ce2apk.jks`、`README.md`、`src/com/ce2apk/m0/*.java`
+- `payload/java/src/**/*.java`、`payload/android/lib/src/main/java/com/ce2apk/ui/*.java`（dynboot/build 编译需要）
+- `payload/native/out/libscan-{arm64-v8a,armeabi-v7a,x86_64,x86}.so`
+- `core/c/`（可选；payload/native 的主机测试用，打包进去也不大，建议带 `ce2apk_core.c/.h`）
+- 可选：`tools/m0/fixtures/hello.apk`、`game.apk`（小，方便试手；hermit 5MB 不要）
+- 一个顶层 `PC-TOOL-README.txt`（或复用 tools/m0/README 顶部）列依赖：JDK 11+、Android SDK build-tools 35.0.1 + platform android-35、python3；示例命令：
+  `bash tools/m0/build.sh && bash tools/m0/run.sh <in.apk> <out.apk>`
+- 不打包 `tools/m0/build/`（用户自己 build）、不打包 `out/`、`compat/`、`dist/`。
+
+## CI / Release 改动
+- build-apk job 在「准备产物」阶段调用打包脚本，产出 `stage/ce2apk-pc-v<VER>.zip`；`SHA256SUMS.txt` 里同时包含两个 apk 与这个 zip（用 sha256sum，命名保持一致）。
+- release job 上传资产改为覆盖 stage 里的 `*.apk`、`*.zip`、`SHA256SUMS.txt`（不要传 `.idsig`）。
+- release_notes.py 的「### 下载」部分加一行：`ce2apk-pc-v<ver>.zip` — PC 端全量打包器（给手机 APK 打补丁；解压后看 tools/m0/README.md）。
+
+## 验收（必须真跑，贴输出）
+- `python tools/pack_pc_tool.py`（或你的入口）本地生成 `dist/ce2apk-pc-v0.8.3.zip`（注意 dist/*.zip 是否要加 gitignore？**不要改 .gitignore 逻辑以外的**——建议本地产物放 `dist/` 但不要被 git add 进库；如果 .gitignore 还没有 `dist/*.zip`，在报告里说明由主控加，或直接放 `out/` 也行——你定一个不污染 git 的位置并在脚本里统一，CI 输出到 `stage/`）。解压到临时目录，检查内容清单，确认 `tools/m0/build.sh` + `run.sh` 能在解压目录里对 `tools/m0/fixtures/game.apk`（若带了 fixture）跑通到"没有 Android SDK 时报清晰错误"这一级——如果本机有 SDK/JDK，就直接跑通一次 hello/game（静态 payload 路径即可）。
+- `bash tools/test_tools.sh` 全绿（更新后的断言）；
+- `python -c "import yaml; ..."` 校验 ci.yml 合法 + 所有 run 脚本 `bash -n`；
+- `python tools/gen_changelog_java.py --check`；
+- `git status --short` 无杂物。
+回复：改动文件清单 + 打包脚本产物路径/内容清单 + 各验证输出 + 主控还需补什么（如 .gitignore 加 `dist/*.zip`）。

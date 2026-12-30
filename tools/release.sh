@@ -7,11 +7,12 @@
 #   2) 重新生成注入端 ChangelogData.java，跑 VersionHistory / payload 自测
 #   3) 构建注入载荷 payload.dex 与测试小游戏 APK → dist/CE2APK-Game-v<VER>-arm64-test.apk
 #      （同时同步 payload.dex 到 Patcher App 的 assets/payload/）
-#   4) 构建 Patcher App（gradle assembleDebug）→ dist/CE2APK-Patcher-v<VER>.apk + SHA256SUMS.txt
+#   4) 构建 Patcher App（gradle assembleDebug）→ dist/CE2APK-Patcher-v<VER>.apk
+#      + tools/pack_pc_tool.py → dist/ce2apk-pc-v<VER>.zip（PC 端打包工具） + SHA256SUMS.txt
 #   5) git commit + 打 tag vX.Y.Z —— 默认 push main 与 tag（CI 随后自动出 Release）
 #   任一步失败自动回滚 CHANGELOG.json，不留半截版本。
 #
-# 注：dist/*.apk 与 dist/SHA256SUMS.txt 只作本地验证产物，已进 .gitignore 不再入库；
+# 注：dist/*.apk、dist/ce2apk-pc-v*.zip 与 dist/SHA256SUMS.txt 只作本地验证产物，已进 .gitignore 不再入库；
 #     CI 在 build-apk job 里现场构建两个 APK（Patcher 走 assembleDebug、Game 走 tools/m0），
 #     tag 时挂到 GitHub Release，平时作为 Actions artifact `ce2apk-apk` 上传。
 #     所以 git add -A 不会把本地产物提进去，也没有「本地没构建就发不了版」的问题。
@@ -186,6 +187,7 @@ bash "$ROOT/payload/java/test.sh" | tail -2
 
 PATCHER_OUT="dist/CE2APK-Patcher-v${VERSION}.apk"
 GAME_OUT="dist/CE2APK-Game-v${VERSION}-arm64-test.apk"
+PCZIP_OUT="dist/ce2apk-pc-v${VERSION}.zip"
 
 if [[ "$NO_BUILD" == "1" ]]; then
     echo "== [3/5] 跳过构建（--no-build）"
@@ -232,7 +234,14 @@ else
         [[ "$f" == "$ROOT/$PATCHER_OUT" ]] || rm -f "$f"
     done
     shopt -u nullglob
-    (cd "$ROOT/dist" && sha256sum "$(basename "$PATCHER_OUT")" "$(basename "$GAME_OUT")" > SHA256SUMS.txt)
+    echo "== [4b/5] 打包 PC 端工具 zip（给手机 APK 打补丁的 PC 工具，Release 附件）"
+    PYTHONIOENCODING=utf-8 "$PY" "$ROOT/tools/pack_pc_tool.py" --out "$ROOT/dist" | tail -3
+    shopt -s nullglob
+    for f in "$ROOT"/dist/ce2apk-pc-v*.zip; do
+        [[ "$f" == "$ROOT/$PCZIP_OUT" ]] || rm -f "$f"
+    done
+    shopt -u nullglob
+    (cd "$ROOT/dist" && sha256sum "$(basename "$PATCHER_OUT")" "$(basename "$GAME_OUT")" "$(basename "$PCZIP_OUT")" > SHA256SUMS.txt)
     cat "$ROOT/dist/SHA256SUMS.txt"
 fi
 
@@ -244,6 +253,11 @@ if [[ -z "$(git status --porcelain)" ]]; then
 fi
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 git add -A
+# 兜底：dist/ 里的本地产物（两个 APK + PC 工具 zip + SHA256SUMS）只是本地验证用的，绝不入库。
+# .gitignore 已经 ignore 它们；万一哪天规则被删了，这里把它们从索引里踢掉（工作区文件保留）。
+for f in "$PATCHER_OUT" "$GAME_OUT" "$PCZIP_OUT" "dist/SHA256SUMS.txt"; do
+    git rm --cached --quiet --ignore-unmatch -- "$f" >/dev/null 2>&1 || true
+done
 MSG="release: v${VERSION} ${TITLE}"
 FULL_NOTES="$(printf '%s\n' "${NOTES[@]}")"
 git commit -q -m "$MSG" -m "$FULL_NOTES"

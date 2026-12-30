@@ -220,17 +220,19 @@ jobs:
           bash tools/m0/run.sh tools/m0/fixtures/game.apk "$GAME" payload/native/out/libscan-arm64-v8a.so | tail -12
           ls -la stage
 
-      - name: 准备产物（文件名带版本号）→ stage/
+      - name: 准备产物（两个 APK + PC 端工具 zip，文件名带版本号）→ stage/
         run: |
           set -euo pipefail
           VER="$(python3 -c 'import json;print(json.load(open("CHANGELOG.json",encoding="utf-8"))["version"])')"
           echo "CHANGELOG version = $VER"
           PATCHER="CE2APK-Patcher-v${VER}.apk"
           GAME="CE2APK-Game-v${VER}-arm64-test.apk"
+          PCZIP="ce2apk-pc-v${VER}.zip"
           mkdir -p stage
           cp patcher/android/app/build/outputs/apk/debug/app-debug.apk "stage/$PATCHER"
+          python3 tools/pack_pc_tool.py --out stage
           ls -la stage
-          (cd stage && sha256sum "$PATCHER" "$GAME" | tee SHA256SUMS.txt)
+          (cd stage && sha256sum "$PATCHER" "$GAME" "$PCZIP" | tee SHA256SUMS.txt)
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
@@ -293,7 +295,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          ASSETS=(stage/*.apk stage/SHA256SUMS.txt)
+          ASSETS=(stage/*.apk stage/*.zip stage/SHA256SUMS.txt)
           ls -la "${ASSETS[@]}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG 已存在，更新说明与产物"

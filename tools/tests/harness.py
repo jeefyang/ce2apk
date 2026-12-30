@@ -160,7 +160,8 @@ def run_all():
     import sys
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    for mod in ("test_release_sh", "test_gen_changelog", "test_release_notes", "test_ci_workflow"):
+    for mod in ("test_release_sh", "test_gen_changelog", "test_release_notes", "test_ci_workflow",
+                "test_pack_pc_tool"):
         importlib.import_module(mod)
 
     passed = 0

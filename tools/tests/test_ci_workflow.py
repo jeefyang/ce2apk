@@ -160,10 +160,14 @@ def _(c):
         c.eq((s.get("env") or {}).get("JDK"), "${{ env.JAVA_HOME }}",
              "tools/m0 步骤 %r 的 JDK 应取 runner 的 JAVA_HOME" % (s.get("name"),))
     # 3) 命名模板与 manifest
-    for needle in ('PATCHER="CE2APK-Patcher-v${VER}.apk"', 'GAME="CE2APK-Game-v${VER}-arm64-test.apk"'):
+    for needle in ('PATCHER="CE2APK-Patcher-v${VER}.apk"',
+                   'GAME="CE2APK-Game-v${VER}-arm64-test.apk"',
+                   'PCZIP="ce2apk-pc-v${VER}.zip"'):
         c.ok(needle in txt, "产物命名模板缺失：%s" % needle)
     c.ok('CHANGELOG.json' in txt and '"version"' in txt, "版本号必须从 CHANGELOG.json 现读")
-    c.ok('(cd stage && sha256sum "$PATCHER" "$GAME" | tee SHA256SUMS.txt)' in txt, "SHA256SUMS 覆盖两个产物")
+    c.ok('(cd stage && sha256sum "$PATCHER" "$GAME" "$PCZIP" | tee SHA256SUMS.txt)' in txt,
+         "SHA256SUMS 覆盖两个 APK + PC 工具 zip")
+    c.ok("python3 tools/pack_pc_tool.py --out stage" in txt, "PC 端工具 zip 由 tools/pack_pc_tool.py 打成 stage/ce2apk-pc-v<VER>.zip")
     c.ok("mkdir -p stage" in txt, "应建 stage 目录")
     # 与 release.sh 模板一致（本地产物仍写 dist/，但不再入库）
     with open(os.path.join(ROOT, "tools", "release.sh"), encoding="utf-8") as f:
@@ -186,7 +190,9 @@ def _(c):
     c.eq(str(first.get("uses")), "actions/checkout@v4", "release 第一个步骤应是 checkout")
     c.ok("ref" not in (first.get("with") or {}), "release 不得 checkout tag 树（旧 tag 里没有 release_notes.py）")
     txt = steps_text(rj["steps"])
-    c.ok("ASSETS=(stage/*.apk stage/SHA256SUMS.txt)" in txt, "Release 资产应从 stage/*.apk 取（通配覆盖带版本号文件名）")
+    c.ok("ASSETS=(stage/*.apk stage/*.zip stage/SHA256SUMS.txt)" in txt,
+         "Release 资产 = stage 里的 *.apk + *.zip + SHA256SUMS.txt")
+    c.ok(".idsig" not in txt, "Release 资产不得含 .idsig")
     c.ok('gh release upload "$TAG" "${ASSETS[@]}" --clobber' in txt, "已存在 Release 时应覆盖上传")
     c.ok('--verify-tag' in txt, "新建 Release 应 --verify-tag")
     full = job_text(rj)
@@ -285,20 +291,27 @@ def _(c):
         c.eq(tracked, [], "git ls-files dist 不得再列出任何 APK")
 
 
-@case("dist/ 一致（本地产物）：如果 dist/ 里有 APK，必须正好是当前版本号那两个且 SHA256SUMS 对得上")
+@case("dist/ 一致（本地产物）：如有 APK / PC 工具 zip，必须正好是当前版本号那几个且 SHA256SUMS 对得上")
 def _(c):
     data = version_and_changelog()
     ver = data["version"]
     patcher = "CE2APK-Patcher-v%s.apk" % ver
     game = "CE2APK-Game-v%s-arm64-test.apk" % ver
+    pczip = "ce2apk-pc-v%s.zip" % ver
     dist = os.path.join(ROOT, "dist")
     names = sorted(os.listdir(dist))
     apks = [n for n in names if n.endswith(".apk")]
-    if not apks:
-        c.ok(True, "本地还没构建 / 已移走 dist/*.apk：跳过本地产物一致性检查")
+    zips = [n for n in names if n.endswith(".zip")]
+    arts = apks + zips
+    if not arts:
+        c.ok(True, "本地还没构建 / 已移走 dist/*.apk 与 *.zip：跳过本地产物一致性检查")
     else:
-        stale = [n for n in apks if n not in (patcher, game)]
-        c.eq(stale, [], "dist/ 里不应残留旧版本号的 APK（release.sh 会清理，CI 也按当前版本命名）")
+        stale = [n for n in arts if n not in (patcher, game, pczip)]
+        c.eq(stale, [], "dist/ 里不应残留旧版本号的产物（release.sh 会清理）")
+        if apks:
+            c.eq([n for n in apks if n not in (patcher, game)], [], "dist/ 里的 APK 只能是当前版本那两个")
+        if zips:
+            c.eq(zips, [pczip], "dist/ 里的 zip 只能是 ce2apk-pc-v<当前版本>.zip")
         sums = os.path.join(dist, "SHA256SUMS.txt")
         c.ok(os.path.isfile(sums), "dist/SHA256SUMS.txt 应存在")
         listed = {}
@@ -310,7 +323,8 @@ def _(c):
                 c.ok(m is not None, "SHA256SUMS 行格式应为 '<sha256>  <文件名>'：%r" % ln)
                 if m:
                     listed[m.group(2)] = m.group(1)
-            c.eq(sorted(listed.keys()), sorted(n for n in apks), "SHA256SUMS.txt 应恰好列 dist/ 里的 APK")
+            c.eq(sorted(listed.keys()), sorted(arts),
+                 "SHA256SUMS.txt 应恰好列 dist/ 里的产物（APK + PC 工具 zip）")
         for name in listed:
             if name in names:
                 with open(os.path.join(dist, name), "rb") as f:
@@ -318,6 +332,7 @@ def _(c):
                 c.eq(listed[name], got, "%s 的 SHA256 与 dist/SHA256SUMS.txt 一致" % name)
     # 本地产物的文件名不论在不在，都必须带当前版本号（release.sh 的模板）
     c.ok(patcher.startswith("CE2APK-Patcher-v") and game.endswith("-arm64-test.apk"), "本地产物命名规则")
+    c.eq(pczip, "ce2apk-pc-v%s.zip" % ver, "PC 工具 zip 命名规则")
 
 
 @case("跨文件一致：release_notes.py 写的下载文件名 == CI 构建产物名（两份模板展开一致）")
@@ -332,6 +347,7 @@ def _(c):
     for name, tmpl_ci, tmpl_sh in (
         ("CE2APK-Patcher-v%s.apk" % ver, "CE2APK-Patcher-v${VER}.apk", "dist/CE2APK-Patcher-v${VERSION}.apk"),
         ("CE2APK-Game-v%s-arm64-test.apk" % ver, "CE2APK-Game-v${VER}-arm64-test.apk", "dist/CE2APK-Game-v${VERSION}-arm64-test.apk"),
+        ("ce2apk-pc-v%s.zip" % ver, "ce2apk-pc-v${VER}.zip", "dist/ce2apk-pc-v${VERSION}.zip"),
     ):
         c.ok(tmpl_ci in ci, "CI 命名模板缺失：%s" % tmpl_ci)
         c.ok(tmpl_sh in sh, "release.sh 命名模板缺失：%s" % tmpl_sh)
@@ -340,7 +356,7 @@ def _(c):
         c.ok(("`%s`" % name) in out, "release 说明应指向 %s" % name)
     # Release 资产 = stage/*.apk，所以下载名必须正好是 CI stage 里的两个名字
     rj = doc_release_text()
-    c.ok("ASSETS=(stage/*.apk stage/SHA256SUMS.txt)" in rj, "Release 资产取 stage/*.apk")
+    c.ok("ASSETS=(stage/*.apk stage/*.zip stage/SHA256SUMS.txt)" in rj, "Release 资产取 stage 里的 apk + zip + SHA256SUMS")
     c.ok('"$GAME"' in ci and 'stage/$PATCHER' in ci, "两个产物都落在 stage/ 下")
 
 

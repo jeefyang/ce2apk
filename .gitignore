@@ -36,3 +36,6 @@ Thumbs.db
 # dist 不再入库 APK：由 GitHub Actions 构建并挂到 Release（dist/ 只留 README）
 /dist/*.apk
 /dist/SHA256SUMS.txt
+
+# 本地生成但不上传的 zip 附件（CI 打出的才进 Release）
+/dist/*.zip

@@ -2,6 +2,34 @@
 
 证明「改 manifest → 塞 dex → 对齐 → 重签 → 自检」这条链能跑通。**只做 Java 生命周期（M0a），没有 native `.so`（M0b）。**
 
+## 不克隆仓库也能用：Release 里的 `ce2apk-pc-v<版本>.zip`
+
+每次 GitHub Release 都带一个 PC 工具包 `ce2apk-pc-v<版本>.zip`（由 `python tools/pack_pc_tool.py` 生成，
+CI 的 `build-apk` job 打进 `stage/`、release job 挂到 Release，`SHA256SUMS.txt` 里也有它）。
+
+```bash
+unzip ce2apk-pc-v0.8.3.zip && cd ce2apk-pc-v0.8.3
+cat PC-TOOL-README.txt                       # 依赖 + 三条命令
+bash tools/m0/build.sh                       # 需要 JDK 11+ 与 Android SDK
+bash tools/m0/run.sh tools/m0/fixtures/game.apk out/game-patched.apk
+```
+
+包内布局 = 仓库相对路径（脚本靠 `dirname ../..` 找 ROOT），所以本 README 里所有命令都能直接用：
+
+- `tools/m0/`：`build.sh` `run.sh` `dynboot.sh` `verify.sh` `test_pc_patcher.sh` `ce2apk.jks` `README.md` `src/com/ce2apk/m0/*.java`
+- `payload/java/src/**`（Boot + core）、`payload/android/.../ui/**`（悬浮面板）、
+  `payload/native/out/libscan-{arm64-v8a,armeabi-v7a,x86_64,x86}.so`（4 个 ABI，已编好）
+- `core/c/ce2apk_core.c|.h`、`CHANGELOG.json`、`tools/m0/fixtures/{hello,game}.apk`（试手用；hermit 5 MB 夹具不带）
+- **不带** `tools/m0/build/`、`out/`、`compat/`、`dist/`、`*.idsig`：第一次跑 `build.sh` 自己生成
+
+本地重新生成（默认写 `dist/ce2apk-pc-v<版本>.zip`，同一份输入字节可复现）：
+
+```bash
+python tools/pack_pc_tool.py             # → dist/ce2apk-pc-v<版本>.zip
+python tools/pack_pc_tool.py --out stage # CI 用法
+python tools/pack_pc_tool.py --list      # 只列会打包哪些文件
+```
+
 ## 目录
 
 ```

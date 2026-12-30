@@ -1,17 +1,33 @@
 # CE2APK 真机测试包（下载 & 本地构建）
 
-> **仓库不再提交 APK。** `dist/*.apk` 与 `dist/SHA256SUMS.txt` 已进 `.gitignore`，本目录只留这份说明。
+> **仓库不再提交产物。** `dist/*.apk`、`dist/*.zip` 与 `dist/SHA256SUMS.txt` 已进 `.gitignore`，本目录只留这份说明。
 > 这样仓库体积不会随每次发版膨胀。
 
 ## 去哪拿 APK
 
 | 方式 | 地址 | 适用 |
 |---|---|---|
-| **GitHub Release**（推荐） | <https://github.com/jeefyang/ce2apk/releases> | 每个 tag `v<版本>` 自动挂上 `CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`、`SHA256SUMS.txt` |
+| **GitHub Release**（推荐） | <https://github.com/jeefyang/ce2apk/releases> | 每个 tag `v<版本>` 自动挂上 `CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`、**PC 工具 `ce2apk-pc-v<版本>.zip`**、`SHA256SUMS.txt` |
 | **Actions artifact** | 最近一次 CI 运行的 `ce2apk-apk` 产物 | main 上的未发布版本、想先试试的构建 |
 | **本地自己构建** | 见下 | 改完代码想立刻装机验证 |
 
 Patcher App 内「6. 在线更新（GitHub Releases）」也是从上面的 Release 直接下载安装。
+
+## 电脑上给手机 APK 打补丁：`ce2apk-pc-v<版本>.zip`
+
+Release 里的 `ce2apk-pc-v<版本>.zip` 是**PC 端全量打包器**（不是 APK）：
+
+```bash
+unzip ce2apk-pc-v<版本>.zip && cd ce2apk-pc-v<版本>
+cat PC-TOOL-README.txt            # 依赖 + 快速上手
+bash tools/m0/build.sh                                  # 需要 JDK 11+ 与 Android SDK（build-tools 35.0.1 + platforms/android-35）
+bash tools/m0/run.sh /path/to/some.apk out/some-patched.apk   # 自动按原包 ABI 配 so；final Application 自动去 final
+adb install -r out/some-patched.apk                     # 统一签名 tools/m0/ce2apk.jks，装完点右侧 CE 球
+```
+
+路径都能用环境变量覆盖：`JDK=` `SDK=` `BT=` `AJ=` `PY=`（例：`SDK=/d/android_sdk bash tools/m0/build.sh`）。
+包里有 4 个 ABI 的 `libscan-*.so`（arm64-v8a / armeabi-v7a / x86_64 / x86）、payload 源码、`tools/m0` 全部脚本与源码、两个小夹具。
+本地重新生成：`python tools/pack_pc_tool.py`（写 `dist/ce2apk-pc-v<版本>.zip`）。
 
 ## 本地自己构建
 
@@ -20,8 +36,8 @@ Patcher App 内「6. 在线更新（GitHub Releases）」也是从上面的 Rele
 cd patcher/android && ./gradlew assembleDebug
 
 # 2) 或者一步到位（改版本记录 → 生成 ChangelogData → 自测 → 构建 payload /
-#    游戏测试包 / Patcher App → 写 dist/CE2APK-Patcher-v<版本>.apk 与
-#    dist/CE2APK-Game-v<版本>-arm64-test.apk + dist/SHA256SUMS.txt）
+#    游戏测试包 / Patcher App → 写 dist/CE2APK-Patcher-v<版本>.apk、
+#    dist/CE2APK-Game-v<版本>-arm64-test.apk、dist/ce2apk-pc-v<版本>.zip + dist/SHA256SUMS.txt）
 bash tools/release.sh 0.9.0 --title "版本标题" --note "更新描述1"
 # 只想打本地包、不改版本记录时，按工具链直接跑：
 bash tools/m0/build.sh
@@ -38,7 +54,8 @@ Windows Git Bash 与 Linux runner 通用，说明见 `tools/m0/README.md`。
 |---|---|
 | `CE2APK-Patcher-v<版本>.apk` | **手机端打包器**：选 APK → 体检 → 注入打包 → 安装/自检；含「版本记录」与「在线更新」 |
 | `CE2APK-Game-v<版本>-arm64-test.apk` | 已注入的测试小游戏（`com.ce2apk.game`，arm64-v8a）——装上就能看浮球 / 面板（设置页带版本记录） |
-| `SHA256SUMS.txt` | 上面两个包的 SHA-256（每次构建/发布时现算） |
+| `ce2apk-pc-v<版本>.zip` | **PC 端全量打包器**（解压后在电脑上给手机 APK 打补丁；见上） |
+| `SHA256SUMS.txt` | 上面三个文件的 SHA-256（每次构建/发布时现算） |
 
 > 两个 APK 都已签好（v2+v3，统一签名 `tools/m0/ce2apk.jks`）。装之前手机要允许「未知来源」；装过 v0.8.1 及之后的版本可在 Patcher App 内「6. 在线更新」直接下载覆盖升级。
 

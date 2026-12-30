@@ -50,7 +50,10 @@ def _(c):
         # 下载文件名必须与 Release 资产一致（带版本号，见 release.sh / ci.yml）
         c.ok("`CE2APK-Patcher-v%s.apk`" % ver in out, "v%s 下载段应写带版本号的 Patcher 文件名" % ver)
         c.ok("`CE2APK-Game-v%s-arm64-test.apk`" % ver in out, "v%s 下载段应写带版本号的 Game 文件名" % ver)
+        c.ok("`ce2apk-pc-v%s.zip`" % ver in out, "v%s 下载段应列出 PC 端工具 zip（带版本号）" % ver)
+        c.ok("PC 端" in out and "tools/m0/README.md" in out, "v%s 应说明 PC 工具是什么、看哪个 README" % ver)
         c.ok("`SHA256SUMS.txt`" in out, "v%s 应列出 SHA256SUMS.txt" % ver)
+        c.ok("上面三个文件" in out, "v%s 应说明 SHA256SUMS 覆盖三个文件（2 APK + zip）" % ver)
         c.ok("Patcher-debug.apk" not in out and "CE2APK-Game-arm64-test.apk" not in out,
              "v%s 不得再出现旧的无版本号文件名" % ver)
         c.ok("debug 签名" not in out, "v%s 自 v0.8.1 统一签名后不得再写「debug 签名」" % ver)
