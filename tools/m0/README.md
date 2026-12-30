@@ -19,6 +19,35 @@ tools/m0/
 └── verify.sh <out> <pkg> [--no-so]      设备侧验收（无设备 → NOT_RUN）
 ```
 
+## 环境变量覆盖（Windows Git Bash 与 Linux/CI runner 通用）
+
+`build.sh` / `run.sh` 不再写死 Windows 路径，全部可用环境变量覆盖；CI 的 `build-apk` job 就是这么在 Ubuntu runner 上调它们的（JDK 来自 `actions/setup-java` 的 `JAVA_HOME`，SDK/build-tools 来自 runner 自带 Android SDK）。
+
+| 变量 | 默认 | 用在哪 |
+|---|---|---|
+| `JDK` | `/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot` | `$JDK/bin/java`、`$JDK/bin/javac`、`$JDK/bin/keytool` |
+| `SDK` | `/d/android_sdk` | 下面三个的默认值都从它推 |
+| `BT` | `$SDK/build-tools/35.0.1` | `d8.jar` / `zipalign` / `apksigner.jar` 所在目录 |
+| `AJ` | `$SDK/platforms/android-35/android.jar` | javac 的 `-classpath` / d8 的 `--lib` |
+| `KS` | `tools/m0/ce2apk.jks` | 签名 keystore（`run.sh`） |
+| `ZIPALIGN` | `$BT/zipalign`(+`.exe` on Windows) | 对齐与对齐校验 |
+| `APKSIGNER_JAR` | `$BT/lib/apksigner.jar` | 签名与验签 |
+| `PY` | Windows 先 `python`，其余先 `python3` | `run.sh` 里的产物自检内联脚本（只用标准库 zipfile/re） |
+
+平台差异：`zipalign` 的 `.exe` 后缀只在 `$OSTYPE` 为 `msys*`/`cygwin*` 时加（Linux 直接用无后缀的二进制）；缺工具时会直接报错并提示用哪个变量覆盖。
+
+CI 里的实际调用（`build-apk` job，Ubuntu）：
+
+```bash
+export SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+export BT="$SDK/build-tools/$ANDROID_BUILD_TOOLS"
+export AJ="$SDK/platforms/$ANDROID_PLATFORM/android.jar"
+bash tools/m0/build.sh
+bash tools/m0/run.sh tools/m0/fixtures/game.apk "stage/CE2APK-Game-v${VER}-arm64-test.apk" payload/native/out/libscan-arm64-v8a.so
+```
+
+> 注：`dynboot.sh`（自定义 Application 的动态 Bootstrap 分支）目前仍写死 Windows 路径，只在目标 APK 带 `android:name` 时才会被 `run.sh` 调到；CI 构建的 `fixtures/game.apk` 走静态分支，不涉及。
+
 ## 跑一遍
 
 ```bash

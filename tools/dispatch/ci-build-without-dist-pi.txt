@@ -1,0 +1,38 @@
+【任务（pi 线）：APK 不再入库 dist，改由 GitHub Actions 自动构建并挂 Release】
+仓库 /d/my/ce2apk，分支 main。先读 AGENTS.md。背景：主人指出 dist/*.apk 提交进 git 会让仓库越来越大；CI 已有 build-apk/release job，应改由 Actions 构建两个 APK 并在 tag 时挂到 Release，仓库不再跟踪 APK。
+
+## 允许改的文件
+- `.github/workflows/ci.yml`
+- `tools/m0/build.sh`、`tools/m0/run.sh`（做跨平台/环境变量适配）
+- `tools/release.sh`（本地构建仍写 dist/，但 dist/*.apk 将不再被跟踪）
+- `tools/tests/**`、`tools/test_tools.sh`（更新 dist 相关断言）
+- `dist/README.md`、`README.md`、`tools/m0/README.md`（说明变化）
+- 不要改：patcher/**、payload/**、core/**、prototype/**、CHANGELOG.json、`dist/*.apk` 本体（主控会 git rm --cached）、`.gitignore`（主控加）；不要 git commit/push。
+
+## 要做的事
+1. **CI build-apk job 自己构建 Game 测试 APK**（不再 `cp dist/CE2APK-Game-*.apk`）：
+   - Patcher APK 仍由 `./gradlew assembleDebug` 产出 → `stage/CE2APK-Patcher-v${VER}.apk`；
+   - Game 测试 APK 在 runner 上现场构建：
+     `bash tools/m0/build.sh`（产出 payload.dex + PatchTool classes）
+     `bash tools/m0/run.sh tools/m0/fixtures/game.apk "stage/CE2APK-Game-v${VER}-arm64-test.apk" payload/native/out/libscan-arm64-v8a.so`
+   - 生成 `stage/SHA256SUMS.txt`，artifact 与 release 资产均取 `stage/*`。
+   - build-apk job 已安装 Android SDK 35 + build-tools 35.0.1（aapt2/d8/zipalign/apksigner 都在 `$SDK/build-tools/$ANDROID_BUILD_TOOLS/`），用 env 传路径。
+2. **让 tools/m0/build.sh 与 tools/m0/run.sh 在 Ubuntu runner 可跑**（同时保持 Windows 本机 Git Bash 可用）：
+   - JDK 用 `${JDK:-/d/...jdk-11...}`，SDK/BT/AJ 用 `${SDK:-/d/android_sdk}` / `${BT:-...}` / `${AJ:-...}` 等覆盖；
+   - `.exe` 后缀仅在 Windows（判断 `$OSTYPE == msys*|cygwin*` 或 `command -v xxx.exe`）使用，Linux 直接 `aapt2`/`zipalign`/`apksigner`；
+   - `run.sh` 里硬编码的 `/c/Python313/python.exe` 换成可用 python（`PY` env / python3 / python），且那段 Python 内联脚本本身跨平台（只依赖标准库 zipfile/os）；
+   - `run.sh` 里的 keystore/`keytool`/`apksigner.jar` 路径同样按 env 可覆盖。
+3. **tools/tests 更新**（关键：新 clone 里没有 dist/*.apk 也必须全绿）：
+   - `dist/ 一致` 检查改成：`dist/` 只跟踪 README.md 等非 APK 文件；`.gitignore` 忽略 `dist/*.apk`；CI stage 产物名同时覆盖 Patcher 与 Game 两个模板；发布说明下载名 == CI stage 名；不再要求 dist 里有 apk 或 SHA256SUMS 与本地 apk 对得上。
+   - `ci.yml` 静态属性测试同步改为检查新的 build-apk 步骤（构建 Game apk 的命令、stage 命名、release 用 stage/*）。
+   - 本地把 `dist/*.apk` 临时移走后跑 `bash tools/test_tools.sh` 必须全绿（之后放回原处）。
+4. **tools/release.sh**：本地仍构建 `dist/CE2APK-Patcher-vVER.apk` / `dist/CE2APK-Game-vVER-arm64-test.apk` 和本地 `SHA256SUMS.txt` 供本地验证（主控已把 `dist/*.apk`、`SHA256SUMS.txt` 加进 .gitignore），确保脚本逻辑不因 dist 不再被跟踪而出错（`git status --porcelain` 判空等）。`tools/m0/build.sh`/`run.sh` 的环境变量适配也让它俩更稳。
+5. **文档**：`dist/README.md` 说明「仓库不再提交 APK：从 GitHub Releases 或 Actions artifact 下载；本地 `gradle assembleDebug` / `tools/release.sh` 可自行生成」；`README.md` 仓库结构里 dist 行同步；`tools/m0/README.md` 补 env 覆盖说明。
+
+## 验收（必须真跑，贴输出）
+- `bash tools/m0/build.sh` + `bash tools/m0/run.sh tools/m0/fixtures/game.apk out/game-ci-check.apk payload/native/out/libscan-arm64-v8a.so`（Windows 本机）成功；
+- 临时移走 `dist/*.apk` 与 `dist/SHA256SUMS.txt` 后 `bash tools/test_tools.sh` 全绿；再放回；
+- `python -c "import yaml; ..."` 校验 ci.yml 合法 + 所有 run 脚本 `bash -n`；
+- `python tools/gen_changelog_java.py --check` 通过；
+- `git status --short` 确认没留临时文件（out/game-ci-check.apk 在 out/ 会被 ignore）。
+回复：改动文件清单 + 各验证命令结尾输出 + CI 新步骤要点。

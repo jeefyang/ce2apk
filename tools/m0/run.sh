@@ -1,23 +1,51 @@
 #!/usr/bin/env bash
-# M0：给一个 APK 打补丁、签名、验收
+# M0：给一个 APK 打补丁、签名、验收（Windows Git Bash 与 Linux/CI runner 通用）
 #   用法：run.sh <in.apk> <out.apk> [soPath]
+#
+# 可用环境变量覆盖（CI 里由 workflow 传入）：
+#   JDK=...  SDK=...  BT=...  KS=<keystore 路径>  PY=<python>  ZIPALIGN=...  APKSIGNER_JAR=...
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SDK=/d/android_sdk
-BT="$SDK/build-tools/35.0.1"
-JDK="/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"
+SDK="${SDK:-/d/android_sdk}"
+BT="${BT:-$SDK/build-tools/35.0.1}"
+JDK="${JDK:-/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot}"
 JAVA="$JDK/bin/java"
-KEYTOOL="$JDK/bin/keytool"
+KEYTOOL="${KEYTOOL:-$JDK/bin/keytool}"
 
 M0="$ROOT/tools/m0"
 BUILD="$M0/build"
-KS="$M0/ce2apk.jks"
+KS="${KS:-$M0/ce2apk.jks}"
 IN="${1:?usage: run.sh <in.apk> <out.apk> [soPath]}"
 OUT="${2:?usage: run.sh <in.apk> <out.apk> [soPath]}"
 IN="$(cd "$(dirname "$IN")" && pwd)/$(basename "$IN")"
 RAW_APK="$BUILD/unaligned.apk"
 ALIGNED="$BUILD/patched-aligned.apk"
+
+# Windows（Git Bash / Cygwin）下的 build-tools 二进制带 .exe，Linux 没有
+case "${OSTYPE:-}" in
+  msys*|cygwin*) EXE=".exe" ;;
+  *) EXE="" ;;
+esac
+ZIPALIGN="${ZIPALIGN:-$BT/zipalign$EXE}"
+APKSIGNER_JAR="${APKSIGNER_JAR:-$BT/lib/apksigner.jar}"
+
+# 可用的 python（Windows 上默认叫 python，Linux 上通常是 python3）
+PY="${PY:-}"
+if [ -z "$PY" ]; then
+  if [ -n "$EXE" ]; then CANDS="python python3"; else CANDS="python3 python"; fi
+  for cand in $CANDS; do
+    if command -v "$cand" >/dev/null 2>&1; then PY="$cand"; break; fi
+  done
+fi
+
+for need in "$JAVA" "$ZIPALIGN" "$APKSIGNER_JAR"; do
+  if [ ! -f "$need" ]; then
+    echo "找不到 $need —— 可用 JDK=... / SDK=... / BT=... / ZIPALIGN=... / APKSIGNER_JAR=... 覆盖" >&2
+    exit 2
+  fi
+done
+if [ -z "$PY" ]; then echo "找不到 python（可用 PY=... 指定）" >&2; exit 2; fi
 
 [ -f "$BUILD/payload.dex" ] || { echo "先跑 build.sh"; exit 1; }
 mkdir -p "$BUILD" "$(dirname "$OUT")"
@@ -60,7 +88,7 @@ if [ -n "${3:-}" ]; then
 else
   "$JAVA" -cp "$BUILD/classes" com.ce2apk.m0.PatchTool "$IN" "$RAW_APK" "$PAYLOAD" com.ce2apk.Boot $DYN_FLAG
   echo "== [2/6] zipalign -p 4"
-  "$BT/zipalign.exe" -p -f 4 "$RAW_APK" "$ALIGNED"
+  "$ZIPALIGN" -p -f 4 "$RAW_APK" "$ALIGNED"
 fi
 
 if [ ! -f "$KS" ]; then
@@ -73,17 +101,17 @@ else
 fi
 
 echo "== [4/6] apksigner (v1+v2+v3)"
-"$JAVA" -jar "$BT/lib/apksigner.jar" sign \
+"$JAVA" -jar "$APKSIGNER_JAR" sign \
   --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
   --out "$OUT" "$ALIGNED"
 
 echo "== [5/6] 产物自检"
 set +e
-"$BT/zipalign.exe" -c "${ALIGN[@]}" "$OUT" > "$BUILD/zipalign-check.txt" 2>&1; ZIP_RC=$?
-"$JAVA" -jar "$BT/lib/apksigner.jar" verify --verbose --print-certs "$OUT" > "$BUILD/verify.txt" 2>&1; SIG_RC=$?
+"$ZIPALIGN" -c "${ALIGN[@]}" "$OUT" > "$BUILD/zipalign-check.txt" 2>&1; ZIP_RC=$?
+"$JAVA" -jar "$APKSIGNER_JAR" verify --verbose --print-certs "$OUT" > "$BUILD/verify.txt" 2>&1; SIG_RC=$?
 
-/c/Python313/python.exe - "$OUT" "${3:-}" <<'PY'
+"$PY" - "$OUT" "${3:-}" <<'PY'
 import sys, zipfile, re
 out = sys.argv[1]
 z = zipfile.ZipFile(out)

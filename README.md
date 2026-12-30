@@ -7,7 +7,7 @@
 > 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。
 > 目标场景：非联网的模拟器（GBA / PSP）与单机游戏（Unity / 原生 / Godot）。
 
-当前版本：**v0.8.1**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
+当前版本：**v0.8.2**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
 
 ## 仓库结构
 
@@ -21,7 +21,7 @@
 | `core/` | 扫描引擎语义基准（Java）与 C 移植 |
 | `prototype/` | 单文件 HTML 交互原型 |
 | `tools/m0/` | PC 侧打补丁工具与测试夹具 |
-| `dist/` | 可直接安装的测试包，文件名带版本号（`CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`） |
+| `dist/` | 只放说明（`README.md`）与本地构出的 APK：**APK 不再入库**（`.gitignore` 忽略），从 GitHub Releases / Actions artifact `ce2apk-apk` 下载，或本地 `gradlew assembleDebug` / `tools/release.sh` 自己生成（`CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`） |
 
 ## 版本追踪
 
@@ -42,8 +42,9 @@
 - 注入端（游戏内悬浮面板）：`python tools/gen_changelog_java.py` 把 `CHANGELOG.json` 生成 `com.ce2apk.core.ChangelogData`（`payload/java` 与 `payload/android` 各一份），面板标题显示 `CE2APK v<版本>`，设置页底部「版本记录」列出全部版本号与更新描述（从新到旧）。
 - App 内「6. 在线更新（GitHub Releases）」卡片：自动查询本仓库最新 Release，发现新版本可直接从 GitHub 下载 `CE2APK-Patcher-v<版本>.apk` 并调起系统安装器升级（走 GitHub public API，不需要 token）。
 - 签名统一：本地构建与 GitHub Actions 构建都用仓库内置 `tools/m0/ce2apk.jks`（alias `ce2apk`），所以在线更新下载的 Release APK 可以直接覆盖安装；v0.8.0 及更早从 Release 装的用户需卸载重装一次才能进入这条升级链。
-- 产物文件名带版本号：`dist/CE2APK-Patcher-v<版本>.apk`、`dist/CE2APK-Game-v<版本>-arm64-test.apk`；App 打包输出也带版本号 `<原名>-patched-v<版本>-<时间>.apk`。
-- 发新版本用一键脚本（改版本记录 → 生成 ChangelogData → 自测 → 构建 payload / 游戏测试包 / Patcher App → 同步 dist → commit + tag → push）：
+- 产物文件名带版本号：`CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`；App 打包输出也带版本号 `<原名>-patched-v<版本>-<时间>.apk`。
+- **APK 不入库**：`dist/*.apk` 与 `dist/SHA256SUMS.txt` 已在 `.gitignore` 里（仓库不再随版本变大）。两个 APK 由 GitHub Actions 的 `build-apk` job 现场构建（Patcher 走 `./gradlew assembleDebug`，测试小游戏走 `tools/m0/build.sh` + `tools/m0/run.sh`），平时上传为 artifact `ce2apk-apk`，推 tag `v<版本>` 时自动挂到 GitHub Release（含 `SHA256SUMS.txt`）。本地跑 `tools/release.sh` 仍会把产物写进 `dist/`，只作本地验证。
+- 发新版本用一键脚本（改版本记录 → 生成 ChangelogData → 自测 → 构建 payload / 游戏测试包 / Patcher App → 写本地 dist/ → commit + tag → push）：
 
 ```bash
 bash tools/release.sh 0.8.0 --title "版本标题" --note "更新描述1" --note "更新描述2"

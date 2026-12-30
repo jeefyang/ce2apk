@@ -1,2 +1,0 @@
-f29b07c84de64775450d95dfb57386171181f2e85cf5f6a9ec0b67b31393b4f7 *CE2APK-Patcher-v0.8.2.apk
-323f791de2b37dd735d8ba40a52ac79ef7112b01e9dca5adcc3b2faefb281af4 *CE2APK-Game-v0.8.2-arm64-test.apk

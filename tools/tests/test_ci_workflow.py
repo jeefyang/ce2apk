@@ -131,21 +131,41 @@ def _(c):
     c.ok(total >= 10, "应检查到足够多的 run 脚本（实际 %d）" % total)
 
 
-@case("ci.yml：产物文件名由 CHANGELOG version 拼接（与 release.sh 同模板），并同步 stage/SHA256SUMS.txt")
+@case("ci.yml：两个 APK 都在 runner 上现场构建（不再从 dist/ 拷），产物文件名由 CHANGELOG version 拼接")
 def _(c):
     doc = ci_doc()
     steps = doc["jobs"]["build-apk"]["steps"]
-    prep = [s for s in steps if "准备产物" in str(s.get("name") or "")]
-    c.ok(len(prep) == 1, "build-apk 应有「准备产物」步骤")
-    script = str(prep[0].get("run") or "") if prep else ""
-    c.ok("CHANGELOG.json" in script and '"version"' in script, "版本号必须从 CHANGELOG.json 读")
-    c.ok('PATCHER="CE2APK-Patcher-v${VER}.apk"' in script, "Patcher 产物名 = CE2APK-Patcher-v<VER>.apk")
-    c.ok('GAME="CE2APK-Game-v${VER}-arm64-test.apk"' in script, "Game 产物名 = CE2APK-Game-v<VER>-arm64-test.apk")
-    c.ok('"stage/$PATCHER"' in script, "应把 app-debug.apk 复制成带版本号的名字到 stage/")
-    c.ok('cp "dist/$GAME" "stage/$GAME"' in script, "应从 dist/ 取带版本号的测试游戏包")
-    c.ok('sha256sum "$PATCHER" "$GAME"' in script, "SHA256SUMS 覆盖两个产物")
-    c.ok("uploads stage/" in script or "mkdir -p stage" in script, "应建 stage 目录")
-    # 与 release.sh 模板一致
+    txt = steps_text(steps)
+    whole = ci_text()
+    c.ok("dist/" not in whole, "workflow 不得再引用 dist/（仓库不再跟踪 APK，新 clone 里没有）")
+    # 1) Patcher APK：gradle assembleDebug → stage/CE2APK-Patcher-v<VER>.apk
+    c.ok("assembleDebug" in txt, "Patcher APK 仍由 gradlew assembleDebug 产出")
+    c.ok('cp patcher/android/app/build/outputs/apk/debug/app-debug.apk "stage/$PATCHER"' in txt,
+         "app-debug.apk 复制成带版本号的名字到 stage/")
+    # 2) Game APK：runner 上跑 tools/m0/build.sh + run.sh
+    c.ok("bash tools/m0/build.sh" in txt, "build-apk 应现场跑 tools/m0/build.sh 产出 payload.dex + PatchTool")
+    c.ok('bash tools/m0/run.sh tools/m0/fixtures/game.apk "$GAME" payload/native/out/libscan-arm64-v8a.so' in txt,
+         "build-apk 应现场跑 tools/m0/run.sh 构建测试小游戏 APK")
+    c.ok("bash tools/m0/build.sh" in txt and txt.index("tools/m0/build.sh") < txt.index("tools/m0/run.sh"),
+         "必须先 build.sh 后 run.sh")
+    for envline, why in (
+        ('export SDK', "tools/m0 用 SDK 定位 android.jar / build-tools"),
+        ('export BT="$SDK/build-tools/$ANDROID_BUILD_TOOLS"', "build-tools 路径用 env 传（aapt2/d8/zipalign/apksigner）"),
+        ('export AJ="$SDK/platforms/$ANDROID_PLATFORM/android.jar"', "android.jar 路径用 env 传"),
+    ):
+        c.ok(envline in txt, "%s：应包含 `%s`" % (why, envline))
+    m0_steps = [s for s in steps if "tools/m0" in str(s.get("run") or "")]
+    c.eq(len(m0_steps), 2, "build-apk 应有 build.sh 与 run.sh 两个 tools/m0 步骤")
+    for s in m0_steps:
+        c.eq((s.get("env") or {}).get("JDK"), "${{ env.JAVA_HOME }}",
+             "tools/m0 步骤 %r 的 JDK 应取 runner 的 JAVA_HOME" % (s.get("name"),))
+    # 3) 命名模板与 manifest
+    for needle in ('PATCHER="CE2APK-Patcher-v${VER}.apk"', 'GAME="CE2APK-Game-v${VER}-arm64-test.apk"'):
+        c.ok(needle in txt, "产物命名模板缺失：%s" % needle)
+    c.ok('CHANGELOG.json' in txt and '"version"' in txt, "版本号必须从 CHANGELOG.json 现读")
+    c.ok('(cd stage && sha256sum "$PATCHER" "$GAME" | tee SHA256SUMS.txt)' in txt, "SHA256SUMS 覆盖两个产物")
+    c.ok("mkdir -p stage" in txt, "应建 stage 目录")
+    # 与 release.sh 模板一致（本地产物仍写 dist/，但不再入库）
     with open(os.path.join(ROOT, "tools", "release.sh"), encoding="utf-8") as f:
         sh = f.read()
     c.ok("dist/CE2APK-Patcher-v${VERSION}.apk" in sh and "dist/CE2APK-Game-v${VERSION}-arm64-test.apk" in sh,
@@ -226,7 +246,46 @@ def _(c):
     c.ok("storePassword" not in txt and "keyPassword" not in txt, "不在 workflow 里写死 keystore 密码")
 
 
-@case("dist/ 一致：产物的名字与当前 CHANGELOG version 一致、SHA256SUMS 对得上、无旧版本号残留")
+def dist_migration_state():
+    """仓库从「dist/*.apk 入库」迁到「APK 不入库」的进度：
+    返回 (gitignore_ignores, tracked_apks)。两个都不满足时说明主控那半还没落地（.gitignore 规则 / git rm --cached）。"""
+    with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
+        ignore = f.read()
+    patterns = [ln.strip() for ln in ignore.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    ignores = any(p in ("dist/*.apk", "/dist/*.apk", "*.apk", "dist/**/*.apk") for p in patterns) and any(
+        p in ("dist/SHA256SUMS.txt", "/dist/SHA256SUMS.txt", "dist/*.txt") for p in patterns
+    )
+    rc, out, _ = run(["git", "ls-files", "dist"])
+    tracked_apks = [n for n in out.splitlines() if n.strip().endswith(".apk")]
+    return ignores, tracked_apks
+
+
+@case("dist/ 只放说明：仓库不再跟踪 APK，新 clone（无 dist/*.apk）也能全绿")
+def _(c):
+    dist = os.path.join(ROOT, "dist")
+    readme = os.path.join(dist, "README.md")
+    c.ok(os.path.isfile(readme), "dist/README.md 必须存在（它会跟着仓库走）")
+    if os.path.isfile(readme):
+        with open(readme, encoding="utf-8") as f:
+            text = f.read()
+        c.ok("Release" in text, "dist/README.md 应指向 GitHub Releases")
+        c.ok("artifact" in text.lower(), "dist/README.md 应指向 Actions artifact")
+        c.ok("no longer" in text.lower() or "不再" in text or "不提交" in text or "不跟踪" in text,
+             "dist/README.md 应说明仓库不再提交 APK")
+    ignores, tracked = dist_migration_state()
+    # 「迁移前」只认这一种形态：.gitignore 还没有规则 **且** APK 仍被跟踪。
+    # 其余任何组合（规则有了却还跟踪 APK / 规则没加但 APK 已 untrack）都必须报错，不能被当成过渡态放过。
+    transitional = (not ignores) and bool(tracked)
+    if transitional:
+        print("       [NOTE] dist APK 迁移未完成：.gitignore 忽略规则=%s，仍被跟踪的 APK=%d 个"
+              % (ignores, len(tracked)))
+        c.ok(True, "过渡态：dist APK 尚未迁移（主控的 .gitignore 规则 + git rm --cached 未落地）")
+    else:
+        c.ok(ignores, ".gitignore 应忽略 dist/*.apk 与 dist/SHA256SUMS.txt")
+        c.eq(tracked, [], "git ls-files dist 不得再列出任何 APK")
+
+
+@case("dist/ 一致（本地产物）：如果 dist/ 里有 APK，必须正好是当前版本号那两个且 SHA256SUMS 对得上")
 def _(c):
     data = version_and_changelog()
     ver = data["version"]
@@ -234,31 +293,34 @@ def _(c):
     game = "CE2APK-Game-v%s-arm64-test.apk" % ver
     dist = os.path.join(ROOT, "dist")
     names = sorted(os.listdir(dist))
-    c.ok(patcher in names, "dist/ 应有 %s（CI 会 cp dist/$GAME 与发布 Release 用）" % patcher)
-    c.ok(game in names, "dist/ 应有 %s" % game)
     apks = [n for n in names if n.endswith(".apk")]
-    stale = [n for n in apks if n not in (patcher, game)]
-    c.eq(stale, [], "dist/ 里不应残留旧版本号的 APK（release.sh 会清理，CI 也按当前版本命名）")
+    if not apks:
+        c.ok(True, "本地还没构建 / 已移走 dist/*.apk：跳过本地产物一致性检查")
+    else:
+        stale = [n for n in apks if n not in (patcher, game)]
+        c.eq(stale, [], "dist/ 里不应残留旧版本号的 APK（release.sh 会清理，CI 也按当前版本命名）")
+        sums = os.path.join(dist, "SHA256SUMS.txt")
+        c.ok(os.path.isfile(sums), "dist/SHA256SUMS.txt 应存在")
+        listed = {}
+        if os.path.isfile(sums):
+            with open(sums, encoding="utf-8") as f:
+                lines = [ln.strip() for ln in f if ln.strip()]
+            for ln in lines:
+                m = re.match(r"^([0-9a-f]{64})\s+\*?(.+)$", ln)
+                c.ok(m is not None, "SHA256SUMS 行格式应为 '<sha256>  <文件名>'：%r" % ln)
+                if m:
+                    listed[m.group(2)] = m.group(1)
+            c.eq(sorted(listed.keys()), sorted(n for n in apks), "SHA256SUMS.txt 应恰好列 dist/ 里的 APK")
+        for name in listed:
+            if name in names:
+                with open(os.path.join(dist, name), "rb") as f:
+                    got = hashlib.sha256(f.read()).hexdigest()
+                c.eq(listed[name], got, "%s 的 SHA256 与 dist/SHA256SUMS.txt 一致" % name)
+    # 本地产物的文件名不论在不在，都必须带当前版本号（release.sh 的模板）
+    c.ok(patcher.startswith("CE2APK-Patcher-v") and game.endswith("-arm64-test.apk"), "本地产物命名规则")
 
-    sums = os.path.join(dist, "SHA256SUMS.txt")
-    c.ok(os.path.isfile(sums), "dist/SHA256SUMS.txt 应存在")
-    with open(sums, encoding="utf-8") as f:
-        lines = [ln.strip() for ln in f if ln.strip()]
-    listed = {}
-    for ln in lines:
-        m = re.match(r"^([0-9a-f]{64})\s+\*?(.+)$", ln)
-        c.ok(m is not None, "SHA256SUMS 行格式应为 '<sha256>  <文件名>'：%r" % ln)
-        if m:
-            listed[m.group(2)] = m.group(1)
-    c.eq(sorted(listed.keys()), sorted([patcher, game]), "SHA256SUMS.txt 应恰好列这两个产物")
-    for name in (patcher, game):
-        if name in listed and name in names:
-            with open(os.path.join(dist, name), "rb") as f:
-                got = hashlib.sha256(f.read()).hexdigest()
-            c.eq(listed[name], got, "%s 的 SHA256 与 dist/SHA256SUMS.txt 一致" % name)
 
-
-@case("跨文件一致：release_notes.py 写的下载文件名 == CI stage/ 里的资产名 == dist/ 里的文件名")
+@case("跨文件一致：release_notes.py 写的下载文件名 == CI 构建产物名（两份模板展开一致）")
 def _(c):
     data = version_and_changelog()
     ver = data["version"]
@@ -276,7 +338,54 @@ def _(c):
         c.eq(tmpl_ci.replace("${VER}", ver), name, "CI 模板展开 = 当前版本产物名")
         c.eq(tmpl_sh.replace("${VERSION}", ver).split("/")[-1], name, "release.sh 模板展开 = 当前版本产物名")
         c.ok(("`%s`" % name) in out, "release 说明应指向 %s" % name)
-        c.ok(os.path.isfile(os.path.join(ROOT, "dist", name)), "dist/ 应有 %s" % name)
+    # Release 资产 = stage/*.apk，所以下载名必须正好是 CI stage 里的两个名字
+    rj = doc_release_text()
+    c.ok("ASSETS=(stage/*.apk stage/SHA256SUMS.txt)" in rj, "Release 资产取 stage/*.apk")
+    c.ok('"$GAME"' in ci and 'stage/$PATCHER' in ci, "两个产物都落在 stage/ 下")
+
+
+def doc_release_text():
+    return steps_text(ci_doc()["jobs"]["release"]["steps"])
+
+
+@case("tools/m0 跨平台：build.sh / run.sh 的 JDK/SDK/BT/AJ/KS/PY 可 env 覆盖、.exe 只在 Windows 用、语法正确")
+def _(c):
+    with open(os.path.join(ROOT, "tools", "m0", "build.sh"), encoding="utf-8") as f:
+        build = f.read()
+    with open(os.path.join(ROOT, "tools", "m0", "run.sh"), encoding="utf-8") as f:
+        runsh = f.read()
+    for name, text in (("build.sh", build), ("run.sh", runsh)):
+        for need in ('JDK="${JDK:-', 'SDK="${SDK:-'):
+            c.ok(need in text, "%s 应用 env 覆盖默认路径：%s" % (name, need))
+        # 不得再出现硬编码赋值（赋值右边必须走 ${VAR:-...}）
+        for var in ("SDK", "BT", "JDK"):
+            hard = [
+                ln.strip()
+                for ln in text.splitlines()
+                if re.match(r"^\s*%s=" % var, ln) and "${" not in ln
+            ]
+            c.eq(hard, [], "%s 不得硬编码 %s=...（必须 ${%s:-...}）" % (name, var, var))
+        rc, out, err = run(["bash", "-n", os.path.join(ROOT, "tools", "m0", name)])
+        c.eq(rc, 0, "%s bash -n 语法检查（%s）" % (name, err.strip()[-200:]))
+    c.ok('BT="${BT:-' in build and 'AJ="${AJ:-' in build, "build.sh 的 BT / AJ 可覆盖")
+    # run.sh：Windows 二进制后缀与 python 选择
+    c.ok("OSTYPE" in runsh and "msys*|cygwin*" in runsh, "run.sh 用 OSTYPE 判定 Windows")
+    c.ok('EXE=".exe"' in runsh and 'ZIPALIGN="${ZIPALIGN:-$BT/zipalign$EXE}"' in runsh,
+         "run.sh 的 zipalign 只在 Windows 加 .exe，且可 env 覆盖")
+    c.ok("zipalign.exe" not in runsh, "run.sh 不得写死 zipalign.exe")
+    c.ok("/c/Python313/python.exe" not in runsh, "run.sh 不得写死 /c/Python313/python.exe")
+    c.ok('PY="${PY:-}"' in runsh and "python3 python" in runsh and "python python3" in runsh,
+         "run.sh 的 python 按平台选（Windows 先 python，Linux 先 python3）且可 PY=... 覆盖")
+    c.ok('KS="${KS:-$M0/ce2apk.jks}"' in runsh, "run.sh 的 keystore 路径可 KS=... 覆盖")
+    c.ok('APKSIGNER_JAR="${APKSIGNER_JAR:-$BT/lib/apksigner.jar}"' in runsh, "apksigner.jar 可覆盖")
+    c.ok(runsh.count('"$APKSIGNER_JAR"') >= 2, "sign 与 verify 都走 $APKSIGNER_JAR")
+    c.ok('"$BT/lib/apksigner.jar"' not in runsh, "run.sh 不得直接写死 $BT/lib/apksigner.jar")
+    c.ok('"$PY" - "$OUT"' in runsh, "内联自检 Python 用选中的 $PY 跑")
+    # 内联 Python 只用标准库，且不再出现 py2 写法
+    c.ok("import sys, zipfile, re" in runsh, "内联自检脚本只依赖标准库")
+    c.ok('for need in "$JAVA" "$ZIPALIGN" "$APKSIGNER_JAR"' in runsh, "缺工具时应给出明确的 env 覆盖提示")
+
+
 
 
 @case("测试卫生：跑完不在真实仓库里留 __pycache__/.pyc 等垃圾（release.sh 会 git add -A）")

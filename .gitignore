@@ -32,3 +32,7 @@ Thumbs.db
 
 # C 自测二进制
 /core/c/out/
+
+# dist 不再入库 APK：由 GitHub Actions 构建并挂到 Release（dist/ 只留 README）
+/dist/*.apk
+/dist/SHA256SUMS.txt

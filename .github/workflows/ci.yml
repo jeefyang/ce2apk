@@ -116,7 +116,7 @@ jobs:
           node prototype/tests/properties-fixes.mjs
 
   build-apk:
-    name: 构建 Patcher APK
+    name: 构建 Patcher APK + 测试小游戏 APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -190,7 +190,36 @@ jobs:
           print(f"OK: assets/changelog.json 含 {len(data.get('releases', []))} 条版本记录，当前 v{data['version']}")
           PY
 
-      - name: 准备产物（镜像 dist/，文件名带版本号）
+      - name: 构建注入载荷 payload.dex 与 PatchTool（tools/m0）
+        env:
+          JDK: ${{ env.JAVA_HOME }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export SDK
+          export BT="$SDK/build-tools/$ANDROID_BUILD_TOOLS"
+          export AJ="$SDK/platforms/$ANDROID_PLATFORM/android.jar"
+          echo "SDK=$SDK"
+          echo "BT=$BT"
+          echo "AJ=$AJ"
+          ls "$BT/lib" | head
+          bash tools/m0/build.sh | tail -4
+
+      - name: 现场构建测试小游戏 APK（注入 payload.dex + libscan-arm64-v8a.so）→ stage/
+        env:
+          JDK: ${{ env.JAVA_HOME }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export SDK
+          export BT="$SDK/build-tools/$ANDROID_BUILD_TOOLS"
+          VER="$(python3 -c 'import json;print(json.load(open("CHANGELOG.json",encoding="utf-8"))["version"])')"
+          GAME="stage/CE2APK-Game-v${VER}-arm64-test.apk"
+          mkdir -p stage
+          bash tools/m0/run.sh tools/m0/fixtures/game.apk "$GAME" payload/native/out/libscan-arm64-v8a.so | tail -12
+          ls -la stage
+
+      - name: 准备产物（文件名带版本号）→ stage/
         run: |
           set -euo pipefail
           VER="$(python3 -c 'import json;print(json.load(open("CHANGELOG.json",encoding="utf-8"))["version"])')"
@@ -199,7 +228,7 @@ jobs:
           GAME="CE2APK-Game-v${VER}-arm64-test.apk"
           mkdir -p stage
           cp patcher/android/app/build/outputs/apk/debug/app-debug.apk "stage/$PATCHER"
-          cp "dist/$GAME" "stage/$GAME"
+          ls -la stage
           (cd stage && sha256sum "$PATCHER" "$GAME" | tee SHA256SUMS.txt)
 
       - name: 上传构建产物

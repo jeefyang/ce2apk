@@ -115,6 +115,7 @@ def make_repo(test_script=STUB_TEST, changelog=None):
             json.dump(changelog, f, ensure_ascii=False, indent=2)
             f.write("\n")
     shutil.copy2(os.path.join(ROOT, ".gitignore"), os.path.join(tmp, ".gitignore"))
+    shutil.copy2(os.path.join(ROOT, "README.md"), os.path.join(tmp, "README.md"))
     os.makedirs(os.path.join(tmp, "tools"), exist_ok=True)
     shutil.copy2(os.path.join(ROOT, "tools", "release.sh"), os.path.join(tmp, "tools", "release.sh"))
     shutil.copy2(
@@ -262,6 +263,8 @@ def _(c):
         c.ok(nv in out, "--dry-run 应打印新版本号 %s" % nv)
         rc, out, _ = git(tmp, "status", "--porcelain")
         c.eq(out.strip(), "", "--dry-run 后工作区应干净")
+        with open(os.path.join(tmp, "README.md"), encoding="utf-8") as f:
+            c.ok("当前版本：**v%s**" % data["version"] in f.read(), "--dry-run 不得改 README.md 的当前版本")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -269,8 +272,15 @@ def _(c):
 # --------------------------------------------------------------------------- #
 # 3. 回滚属性（历史 bug 2f35194：先写后备份 → 无法回滚）
 # --------------------------------------------------------------------------- #
-def _assert_rolled_back(c, tmp, before_bytes, label, nv):
+def readme_bytes(tmp):
+    with open(os.path.join(tmp, "README.md"), "rb") as f:
+        return f.read()
+
+
+def _assert_rolled_back(c, tmp, before_bytes, label, nv, before_readme=None):
     c.eq(read_changelog(tmp), before_bytes, "%s：CHANGELOG.json 必须回滚成字节级原样" % label)
+    if before_readme is not None:
+        c.eq(readme_bytes(tmp), before_readme, "%s：README.md 的「当前版本」也必须回滚" % label)
     rc, out, _ = git(tmp, "diff", "--quiet", "--", "CHANGELOG.json")
     c.eq(rc, 0, "%s：git diff 里 CHANGELOG.json 应无改动" % label)
     data = read_changelog_json(tmp)
@@ -290,10 +300,11 @@ def _(c):
     tmp = make_repo(test_script=STUB_TEST_FAIL)
     try:
         before = read_changelog(tmp)
+        before_readme = readme_bytes(tmp)
         rc, out, err = release(tmp, [nv, "--title", "回滚用例", "--note", "n1", "--no-build", "--no-push"])
         c.ok(rc != 0, "自测失败时 release.sh 应非 0 退出（实际 %d）" % rc)
         c.ok("已回滚" in err, "应提示已回滚 CHANGELOG.json，实际 stderr：%s" % err.strip()[-200:])
-        _assert_rolled_back(c, tmp, before, "step2 失败", nv)
+        _assert_rolled_back(c, tmp, before, "step2 失败", nv, before_readme)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -304,12 +315,13 @@ def _(c):
     tmp = make_repo()
     try:
         before = read_changelog(tmp)
+        before_readme = readme_bytes(tmp)
         rc, out, err = release(
             tmp, [nv, "--title", "回滚用例2", "--note", "n1", "--no-push"], env={"GRADLE": "/nonexistent/gradle"}
         )
         c.ok(rc != 0, "gradle 缺失时应非 0 退出（实际 %d）" % rc)
         c.ok("找不到 gradle" in err, "应提示找不到 gradle，实际 stderr：%s" % err.strip()[-200:])
-        _assert_rolled_back(c, tmp, before, "gradle 缺失", nv)
+        _assert_rolled_back(c, tmp, before, "gradle 缺失", nv, before_readme)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -361,6 +373,14 @@ def _(c):
         # 注入端 ChangelogData 与 CHANGELOG 同步
         rc, out, err = run([sys.executable, "tools/gen_changelog_java.py", "--check"], cwd=tmp)
         c.eq(rc, 0, "临时仓库里 ChangelogData 应与 CHANGELOG.json 同步（%s）" % (out + err).strip()[-200:])
+        # README.md 的「当前版本：**vX.Y.Z**」也要跟着走（否则每次发版都过期）
+        with open(os.path.join(tmp, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        c.ok("当前版本：**v%s**" % nv in readme, "README.md 应写上新版本 v%s，实际：%r"
+             % (nv, [ln for ln in readme.splitlines() if "当前版本" in ln][:1]))
+        c.ok("当前版本：**v%s**" % old["version"] not in readme, "README.md 不应还留着旧版本号")
+        rc, out, _ = git(tmp, "status", "--porcelain")
+        c.eq(out.strip(), "", "README.md 的改动应一起提交（工作区干净）")
         # 提示 --no-push 未推送
         c.ok("--no-push" in rel_out and "未推送" in rel_out, "应提示 --no-push 未推送，实际：%r" % rel_out.strip()[-160:])
     finally:

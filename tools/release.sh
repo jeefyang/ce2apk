@@ -3,12 +3,18 @@
 #
 # 干的事：
 #   1) 改根 CHANGELOG.json：version / versionCode+1 / 在 releases 顶部加一条（日期=今天）
+#      （同时同步 README.md 的「当前版本」）
 #   2) 重新生成注入端 ChangelogData.java，跑 VersionHistory / payload 自测
 #   3) 构建注入载荷 payload.dex 与测试小游戏 APK → dist/CE2APK-Game-v<VER>-arm64-test.apk
 #      （同时同步 payload.dex 到 Patcher App 的 assets/payload/）
 #   4) 构建 Patcher App（gradle assembleDebug）→ dist/CE2APK-Patcher-v<VER>.apk + SHA256SUMS.txt
 #   5) git commit + 打 tag vX.Y.Z —— 默认 push main 与 tag（CI 随后自动出 Release）
 #   任一步失败自动回滚 CHANGELOG.json，不留半截版本。
+#
+# 注：dist/*.apk 与 dist/SHA256SUMS.txt 只作本地验证产物，已进 .gitignore 不再入库；
+#     CI 在 build-apk job 里现场构建两个 APK（Patcher 走 assembleDebug、Game 走 tools/m0），
+#     tag 时挂到 GitHub Release，平时作为 Actions artifact `ce2apk-apk` 上传。
+#     所以 git add -A 不会把本地产物提进去，也没有「本地没构建就发不了版」的问题。
 #
 # 用法：
 #   bash tools/release.sh <version> --title "标题" --note "更新描述1" [--note "更新描述2"] [选项]
@@ -93,14 +99,24 @@ TODAY="$(date +%F)"
 if [[ "$DRY_RUN" != "1" ]]; then
     BACKUP="$(mktemp)"
     cp "$ROOT/CHANGELOG.json" "$BACKUP"
+    # README.md 的「当前版本」一行也会跟着改，失败时一并回滚
+    README_BACKUP=""
+    if [[ -f "$ROOT/README.md" ]]; then
+        README_BACKUP="$(mktemp)"
+        cp "$ROOT/README.md" "$README_BACKUP"
+    fi
     DONE=0
     cleanup() {
         local rc=$?
         if [[ "$DONE" != "1" && -f "$BACKUP" ]]; then
             cp "$BACKUP" "$ROOT/CHANGELOG.json"
+            if [[ -n "$README_BACKUP" && -f "$README_BACKUP" ]]; then
+                cp "$README_BACKUP" "$ROOT/README.md"
+            fi
             echo "失败（rc=$rc）：已回滚 CHANGELOG.json" >&2
         fi
         rm -f "$BACKUP"
+        if [[ -n "$README_BACKUP" ]]; then rm -f "$README_BACKUP"; fi
     }
     trap cleanup EXIT
 fi
@@ -151,6 +167,15 @@ PY
 if [[ "$DRY_RUN" == "1" ]]; then
     echo "[dry-run] 校验项通过（版本格式 / 未重复 / 大于当前版本）。未做任何修改。"
     exit 0
+fi
+
+# README.md 的「当前版本：**vX.Y.Z**」也跟着走，否则每次发版它都会过期
+if [[ -f "$ROOT/README.md" ]] && grep -q '当前版本：\*\*v' "$ROOT/README.md"; then
+    TMP_README="$(mktemp)"
+    sed -E "s/(当前版本：\*\*v)[0-9A-Za-z._-]+(\*\*)/\1${VERSION}\2/" "$ROOT/README.md" > "$TMP_README"
+    cat "$TMP_README" > "$ROOT/README.md"
+    rm -f "$TMP_README"
+    echo "README.md 当前版本 → v$VERSION"
 fi
 
 echo "== [2/5] 生成注入端 ChangelogData 并跑自测"
