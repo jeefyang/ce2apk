@@ -49,11 +49,22 @@ public class PatchTool {
         }
         boolean patch = args.length > 0 && "patch".equals(args[0]);
         if (patch) args = Arrays.copyOfRange(args, 1, args.length);
-        boolean dyn = args.length >= 5 && "dyn".equals(args[args.length - 1]);
+        boolean flags = patch && args.length > 4 && args[4].startsWith("--");
+        boolean dyn = !flags && args.length >= 5 && "dyn".equals(args[args.length - 1]);
         if (dyn) args = Arrays.copyOf(args, args.length - 1);
-        if (args.length < 4 || args.length > (patch ? 6 : 4)) {
-            System.err.println("usage: PatchTool [patch] <in.apk> <out.apk> <payload.dex> <bootClass|none> [soPath] [abi] [dyn]");
+        if (args.length < 4 || !flags && args.length > (patch ? 6 : 4)) {
+            System.err.println("usage: PatchTool [patch] <in.apk> <out.apk> <payload.dex> <bootClass|none> [soPath] [abi] [dyn] | [--dyn] [--so path]...");
             System.exit(2);
+        }
+        List<Path> libraries = new ArrayList<>();
+        if (flags) {
+            for (int i = 4; i < args.length; i++) {
+                if ("--dyn".equals(args[i])) dyn = true;
+                else if ("--so".equals(args[i]) && i + 1 < args.length) libraries.add(Paths.get(args[++i]));
+                else throw new IllegalArgumentException("未知或不完整参数: " + args[i]);
+            }
+        } else if (args.length > 4) {
+            libraries.add(Paths.get(args[4]));
         }
         Path in = Paths.get(args[0]);
         Path out = Paths.get(args[1]);
@@ -134,17 +145,24 @@ public class PatchTool {
         for (String n : remove) { entries.remove(n); methods.remove(n); }
         System.out.println("[patch] removed old signature files: " + remove.size());
 
-        if (args.length > 4) {
-            byte[] so = Files.readAllBytes(Paths.get(args[4]));
-            String abi = args.length == 6 ? args[5].replaceFirst("^abi=", "") : elfAbi(so);
-            List<String> supported = List.of("arm64-v8a", "x86_64", "armeabi-v7a");
-            List<String> targets = "all".equals(abi) ? supported : List.of(abi);
-            if (!supported.containsAll(targets)) throw new IllegalArgumentException("未知 ABI: " + abi);
+        Map<String, byte[]> injected = new LinkedHashMap<>();
+        for (Path library : libraries) {
+            byte[] so = Files.readAllBytes(library);
+            String abi = !flags && args.length == 6 ? args[5].replaceFirst("^abi=", "") : elfAbi(so);
+            // 保留旧 all 的三个目标。
+            List<String> legacy = List.of("arm64-v8a", "x86_64", "armeabi-v7a");
+            List<String> targets = "all".equals(abi) ? legacy : List.of(abi);
+            if (!legacy.containsAll(targets) && !"x86".equals(abi))
+                throw new IllegalArgumentException("未知 ABI: " + abi);
             for (String target : targets) {
                 String name = "lib/" + target + "/libutil.so";
-                entries.put(name, so);
+                if (entries.putIfAbsent(name, so) != null)
+                    throw new IllegalArgumentException("重复 ABI 或原包已有: " + name);
+                injected.put(name, so);
                 methods.put(name, ZipEntry.STORED);
             }
+        }
+        if (!injected.isEmpty()) {
             Path raw = Files.createTempFile(out.toAbsolutePath().getParent(), "raw-", ".apk");
             try {
                 writeZip(raw, entries, methods);
@@ -152,11 +170,16 @@ public class PatchTool {
                 run(tool, "-f", "-P", "16", "4", raw.toString(), out.toString());
                 run(tool, "-c", "-P", "16", "4", out.toString());
                 try (ZipFile zip = new ZipFile(out.toFile())) {
-                    for (String target : targets) {
-                        String name = "lib/" + target + "/libutil.so";
+                    for (Map.Entry<String, byte[]> item : injected.entrySet()) {
+                        String name = item.getKey();
+                        byte[] so = item.getValue();
                         ZipEntry e = zip.getEntry(name);
                         if (e == null || e.getMethod() != ZipEntry.STORED || e.getSize() != so.length
                                 || e.getCrc() != crc32(so)) throw new IllegalStateException("自检失败: " + name);
+                        try (InputStream stream = zip.getInputStream(e)) {
+                            if (!Arrays.equals(so, stream.readAllBytes()))
+                                throw new IllegalStateException("字节不一致: " + name);
+                        }
                         System.out.println("[patch] " + name + " STORED " + so.length + " bytes [OK]");
                     }
                 }
@@ -175,6 +198,7 @@ public class PatchTool {
         int machine = (b[18] & 255) | ((b[19] & 255) << 8);
         switch (machine) {
             case 183: return "arm64-v8a";
+            case 3: return "x86";
             case 62: return "x86_64";
             case 40: return "armeabi-v7a";
             default: throw new IllegalArgumentException("未知 ELF e_machine: " + machine);

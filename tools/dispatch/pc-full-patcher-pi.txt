@@ -1,0 +1,34 @@
+【任务（pi 线）：PC 全量打包器接线（x86 载荷 / run.sh 多 ABI+去 final+动态全量 Boot / 文档）】
+仓库 /d/my/ce2apk（main，v0.8.2）。先读根目录 AGENTS.md。
+背景：/compat/apks/gba 下 4 个 GBA 模拟器 APK 要能在 PC 上打出带悬浮面板的补丁包（x86_64 模拟器实测）。
+**odex 线正在并行改这些文件（不要碰它们）**：`tools/m0/src/com/ce2apk/m0/PatchTool.java`、`tools/m0/src/com/ce2apk/m0/DexDefinal.java`（新增）、`tools/m0/dynboot.sh`。
+契约（codex 会按此实现，你按此接线）：
+- `PatchTool patch <in.apk> <out.apk> <payload.dex> <bootClass|none> [--dyn] [--so <path>]...`：每个 --so 按 ELF 机器类型自动写 lib/<abi>/libutil.so（STORED/16K 对齐）；旧的 `... [soPath] [abi] [dyn]` 位置参数仍兼容。
+- `java -cp <classes> com.ce2apk.m0.DexDefinal <in.apk> <out.apk> <dotted.className>`：清目标 Application 的 ACC_FINAL 并重算 dex 校验和。
+- `bash tools/m0/dynboot.sh <targetClass> <out.dex>`：输出**全量动态 Boot dex**（payload 全部类 + 生成的 Boot extends target，含 Overlay UI）。
+
+## 只允许改的文件（不要动 codex 的三个文件；不要 commit/push）
+- `payload/native/build.sh`（默认 ABIS 加 `x86`，并实际编出 `payload/native/out/libscan-x86.so`）
+- `payload/native/out/libscan-x86.so`（新产物，入库）
+- `tools/m0/run.sh`
+- `tools/m0/README.md`、`compat/report.md`（补一段 GBA 模拟器实测记录，或新增 `compat/gba-report.md`）
+- `tools/dispatch/pc-full-patcher-pi.txt`（任务书本身可忽略）
+
+## 要做的事
+1. **x86 载荷**：`payload/native/build.sh` 默认 ABIS 改为 `armeabi-v7a arm64-v8a x86_64 x86`；用本机 NDK（`ANDROID_NDK=/d/android_sdk/ndk/27.2.12479018`）把 `libscan-x86.so` 编出来放 `payload/native/out/`（确认导出 JNI_OnLoad、ELF32 x86、大小合理）。其它 3 个 .so 不要重编/不要变动。
+2. **run.sh 改造**：
+   - 第三参数兼容：不传 so 时，自动从原包 `lib/<abi>/` 目录列表里取所有 ABI，并从 `payload/native/out/libscan-<abi>.so` 找对应 so，全部通过 `--so` 传给 PatchTool（要求原包每个 ABI 都有对应载荷 so，缺哪个明确报错并退出；若传了旧的第三参数 soPath，就保持旧的单 so 行为）；
+   - 自定义 Application 且 final=true（DexInfo 输出 final=true）：不再 exit 3，改为先调 DexDefinal 生成 `$BUILD/definal.apk`（日志打印），把它当作后续 IN；非 final 直接用原 IN；
+   - dyn 模式照旧调 `dynboot.sh`（现在会产出全量动态 Boot dex），`--dyn` 传给 PatchTool；
+   - 保留多 so 的 16K 对齐（有 so 就用 `zipalign -P 16 4`）；
+   - 自检段更新：python 检查支持多个 so（校验每个 lib/<abi>/libutil.so 存在、STORED、内容与源 so 逐字节一致）；`checkBootClass` 已有；再增加检查 payload dex 含 `Lcom/ce2apk/ui/Overlay;`（或 `Native`）当且仅当全量载荷时——至少断言 `Lcom/ce2apk/Boot;` 存在（保持原检查）并加 Overlay 类存在检查（对静态 payload.dex 与动态全量 dex 都应成立）；sign 后检查路径唯一、对齐、apksigner verify 照旧。
+3. **文档**：tools/m0/README.md 更新（多 so / DexDefinal / dynboot 全量 / run.sh 新行为）；compat/report.md（或新 compat/gba-report.md）记录这 4 个 GBA 模拟器的结果表。
+4. **验证（等 codex 文件就绪后做；如果现在还没就绪，先把 1/2/3 做完，报告里说明待联调，我来通知你继续）**：
+   - `bash tools/m0/run.sh compat/apks/gba/retra-v1.5.2.apk out/gba/retra-patched.apk`
+   - `bash tools/m0/run.sh compat/apks/gba/lemuroid-v1.17.0.apk out/gba/lemuroid-patched.apk`
+   - `bash tools/m0/run.sh compat/apks/gba/mgba-android-0.3-huhao.apk out/gba/mgba03-patched.apk`
+   - `bash tools/m0/run.sh compat/apks/gba/mgba-android-0.9.0-alpha-bingbai.apk out/gba/mgba09-patched.apk`（arm64-only：能打出包即可，x86_64 模拟器装不了不怪你；adb 安装失败要如实说明）
+   - 在 emulator-5554（x86_64，1080×2340）上对 retra / lemuroid / mgba03 逐个：`adb uninstall <pkg>`（签名变了）→ `adb install` → `monkey` 启动 → `adb logcat -d -s CE2APK:*` 确认 `[overlay] mounted`（decor view）→ 截图存 `docs/screenshots/`（如 `gba-lemuroid-patched.png`）。
+   - 跑 `bash tools/test_tools.sh` 确认 32/0 仍绿（如有受影响断言可说明；别改 tools/tests）。
+   - `git status --short` 确认没留杂物（out/ 已 ignore）。
+回复：改了什么 + 4 个包的 run.sh 结尾回显（ok/fail）+ emulator 实测 logcat 与截图路径 + 遗留。

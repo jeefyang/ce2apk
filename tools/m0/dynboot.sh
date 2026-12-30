@@ -23,52 +23,44 @@ mkdir -p "$W/stub-src" "$W/stub-classes" "$W/boot-src" "$W/boot-classes" "$W/dex
 PKG="${TARGET%.*}"
 CLS="${TARGET##*.}"
 
-# 1) 编译期桩：只有类型，方法都继承自 android.app.Application
-mkdir -p "$W/stub-src/$(echo "$PKG" | tr . /)"
-cat > "$W/stub-src/$(echo "$PKG" | tr . /)/$CLS.java" <<EOF
-package $PKG;
-public class $CLS extends android.app.Application {}
-EOF
-"$JAVAC" -encoding UTF-8 -source 8 -target 8 -classpath "$AJ" -d "$W/stub-classes" \
-  $(find "$W/stub-src" -name '*.java')
-
-# 2) 真正的 Boot：extends 目标类（编译时用桩，运行时解析到 APK 里的真类）
-mkdir -p "$W/boot-src/com/ce2apk"
-cat > "$W/boot-src/com/ce2apk/Boot.java" <<EOF
-package com.ce2apk;
-
-import android.content.Context;
-import android.util.Log;
-
-public class Boot extends $PKG.$CLS {
-    private static final String TAG = "CE2APK";
-
-    @Override
-    protected void attachBaseContext(Context base) {
-        Log.i(TAG, "[boot] attach_enter");
-        try {
-            System.loadLibrary("util");
-            Log.i(TAG, "[boot] so_requested");
-        } catch (Throwable t) {
-            Log.e(TAG, "[boot] so_load_failed: " + t);
-        }
-        super.attachBaseContext(base);
-        Log.i(TAG, "[boot] attach_return");
-    }
-
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        Log.i(TAG, "[boot] application_created");
-    }
+[[ $TARGET =~ ^([a-zA-Z_$][a-zA-Z0-9_$]*\.)+[a-zA-Z_$][a-zA-Z0-9_$]*$ ]] || {
+  echo "Invalid target: $TARGET" >&2
+  exit 2
 }
-EOF
-"$JAVAC" -encoding UTF-8 -source 8 -target 8 -classpath "$AJ:$W/stub-classes" -d "$W/boot-classes" \
-  $(find "$W/boot-src" -name '*.java')
+stub="$W/stub-src/$CLS.java"
+printf 'package %s; public class %s extends android.app.Application {}\n' "$PKG" "$CLS" > "$stub"
+compile=("$JAVAC" -encoding UTF-8 -source 8 -target 8)
+"${compile[@]}" -classpath "$AJ" -d "$W/stub-classes" "$stub"
 
-# 3) 只把 Boot.class 作为程序输入；桩放 --classpath，不进产物
+src="$ROOT/payload/java/src"
+ui="$ROOT/payload/android/lib/src/main/java/com/ce2apk/ui"
+sed "s/public class Boot extends Application/public class Boot extends $TARGET/" \
+  "$src/com/ce2apk/Boot.java" > "$W/boot-src/Boot.java"
+mapfile -d '' sources < <(find "$src" -name '*.java' ! -name Boot.java -print0)
+cpArg="$AJ:$W/stub-classes"
+if [[ $OSTYPE == msys* ]]; then
+  cpArg="$(cygpath -m "$AJ");$(cygpath -m "$W/stub-classes")"
+fi
+"${compile[@]}" -classpath "$cpArg" -d "$W/boot-classes" \
+  "$W/boot-src/Boot.java" "${sources[@]}" "$ui"/*.java
+
+# Use a single jar to keep Windows command lines short.
+"$JDK/bin/jar" cf "$W/program.jar" -C "$W/boot-classes" .
 "$JAVA" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --lib "$AJ" --min-api 21 \
-  --classpath "$W/stub-classes" \
-  --output "$W/dex" $(find "$W/boot-classes" -name '*.class')
-cp "$W/dex/classes.dex" "$OUT"
+  --classpath "$W/stub-classes" --output "$W/dex" "$W/program.jar"
+dex="$W/dex/classes.dex"
+[[ ! -e "$W/dex/classes2.dex" ]] || exit 3
+"$JAVAC" -encoding UTF-8 -d "$W" "$ROOT/tools/m0/src/com/ce2apk/m0/DexInfo.java"
+"$JAVA" -cp "$W" com.ce2apk.m0.DexInfo "$dex" list > "$W/classes"
+parent="L${TARGET//.//};"
+for cls in Boot ui/Overlay core/Native; do
+  grep -F "Lcom/ce2apk/$cls;  flags=" "$W/classes" | grep '^Lcom/ce2apk/'
+done
+grep '^Lcom/ce2apk/Boot;' "$W/classes" | grep -Fq "super=$parent"
+if grep -Fq "$parent  flags=" "$W/classes"; then
+  echo "Unexpected stub: $parent" >&2
+  exit 3
+fi
+mkdir -p "$(dirname "$OUT")"
+cp "$dex" "$OUT"
 echo "[dyn] Boot extends $TARGET -> $OUT ($(stat -c%s "$OUT") bytes)"

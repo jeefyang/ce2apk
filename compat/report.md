@@ -1,5 +1,7 @@
 # M7 真目标 APK 兼容性测试报告
 
+> 后续（v0.8.2）：4 个 GBA 模拟器（Retra / Lemuroid / mGBA 0.3 / mGBA 0.9）走「PC 全量打包器」的实测见 [`gba-report.md`](gba-report.md) —— 点 1（多 ABI 载荷）与点 3（`dynboot.sh` 全量动态 dex）在那份报告里已经落地：`libscan-x86.so` 补齐、`run.sh` 自动配齐多 ABI 的 `--so`、`DexDefinal` 去 `ACC_FINAL`、`dynboot.sh` 产出含 `Overlay`/`core` 的全量动态 Boot。
+
 - **测试时间**：2026-12-30
 - **测试环境**：`emulator-5554`（Android 11 / API 30 / `x86_64`，`1080×2340`，440 dpi）
 - **载荷版本**：

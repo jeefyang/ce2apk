@@ -1,0 +1,41 @@
+【任务：PC 全量打包器核心改造（codex 线：PatchTool 多 so / DexDefinal 去 final / dynboot 全量动态 Boot）】
+仓库 /d/my/ce2apk（main，v0.8.2）。先读根目录 AGENTS.md。
+背景：/compat/apks/gba 下 4 个 GBA 模拟器 APK 用手机端 Patcher 打不了；现在把 PC 侧 tools/m0 升级为「全量打包器」，让这 4 个包都能在 PC 上打出带悬浮面板的补丁包（x86_64 模拟器实测）。根因：(a) PatchTool 只支持单 so，多 ABI 包只能注一个 ABI；(b) final Application 被 run.sh 直接 refuse（exit 3）；(c) dynboot.sh 只编极简 Boot，不带 payload/UI → 动态包没面板。
+
+## 允许改的文件（只改这些；其它都别动，尤其不要改 run.sh / build.sh / payload/** / patcher/** / tools/tests/**，那些归 pi）
+- tools/m0/src/com/ce2apk/m0/PatchTool.java
+- 新增 tools/m0/src/com/ce2apk/m0/DexDefinal.java
+- tools/m0/dynboot.sh
+- 可新增 tools/m0/test_pc_patcher.sh（自测脚本）
+不要 git commit / push。
+
+## 交付 1：PatchTool.java 多 so 注入
+- 保持旧 CLI 兼容（payload/native/smoke/run.sh 在用的 `PatchTool patch <in.apk> <out.apk> <payload.dex> <bootClass|none> <soPath>`，以及旧位置参数 `[soPath] [abi] [dyn]`）。
+- 新增 flag 形式：`PatchTool patch <in.apk> <out.apk> <payload.dex> <bootClass|none> [--dyn] [--so <path>]...`
+  - 每个 `--so` 按 ELF e_machine 判 abi（183 arm64-v8a / 62 x86_64 / 40 armeabi-v7a / 3 x86），写到 `lib/<abi>/libutil.so`，STORED、16 KiB 对齐规则与现有单 so 一致；
+  - 重复 abi 或与原包同路径（lib/<abi>/libutil.so 已存在）报错退出（非 0）；
+  - 注入后对每个 so 做回读自检（STORED、大小、字节一致，参考现有单 so 自检）；
+  - `--dyn` 语义照旧（目标有 android:name 时必须 --dyn，否则 REFUSE）；没传任何 --so 时跟旧的无 so 路径一致。
+
+## 交付 2：新增 DexDefinal.java（纯 Java，读 zip 写 zip）
+用法：`java -cp <classes> com.ce2apk.m0.DexDefinal <in.apk> <out.apk> <dotted.className>`
+- 在 APK 的 classes*.dex 里找定义 `<className>` 的 class_def_item，把 access_flags 里的 ACC_FINAL (0x10) 清掉；其它字节不动；
+- 重算该 dex 头部的 SHA-1 签名（offset 12..31；sha1 的输入是 dex 字节除 12..31 之外的整份，按 Android dex 规范）和 Adler-32 checksum（offset 8..11；adler32 输入是除 8..11 外的整份）；
+- 写 out.apk：其它条目原样保留（压缩方式、内容不变；保留 META-INF 原件，重签名归 run.sh）；只改/换掉那个 dex 条目；
+- 日志：`[definal] <class> flags 0xNN -> 0xNN in classesN.dex`；找不到类 exit 4；本来就不 final 也照常拷贝输出（exit 0，打印 non-final）；读 dex 上限与现有工具一致（64MB 之类）。
+- 注意：目标 class 可能在 classes2.dex 等；要按 dex 内 class_defs/type_ids/string_ids 正确解析（参考 DexInfo.java 现有解析方式，不要按字符串搜）。
+
+## 交付 3：dynboot.sh 改为「全量动态 Boot dex」
+用法不变：`bash tools/m0/dynboot.sh <targetClass> <out.dex>`（env JDK/SDK/BT/AJ 可覆盖，Windows Git Bash 与 Linux 都能跑）
+- 生成 `com.ce2apk.Boot`：以 `payload/java/src/com/ce2apk/Boot.java` 为模板，把 `public class Boot extends Application` 替换成 `public class Boot extends <targetClass>`（其余逻辑原样保留：loadLibrary("util")、多进程判定、registerActivityLifecycleCallbacks、Overlay attach 等）；
+- 编译输入：`payload/java/src/**/*.java`（排除 Boot.java）+ `payload/android/lib/src/main/java/com/ce2apk/ui/*.java` + 生成的 Boot.java；classpath = android.jar + 编译期 stub（stub 只有 `package p; public class X extends android.app.Application {}`，绝不能进产物）；
+- javac（-source 8 -target 8 或 --release 8）→ d8（$BT/lib/d8.jar，--lib $AJ，--min-api 21，--classpath stub）只输入非 stub 的 class，输出单 dex 到 <out.dex>；
+- 产物自检：必须含 `Lcom/ce2apk/Boot;`、`Lcom/ce2apk/ui/Overlay;`、`Lcom/ce2apk/core/Native;`（用 DexInfo find 或等价检查，失败 exit 非 0）；打印大小。
+- 注意 payload/java/src 里原有 Boot.java 被排除，别产生重复的 com.ce2apk.Boot。
+
+## 自测（必须真跑，贴结尾输出）
+1. `bash tools/m0/build.sh` 编译通过。
+2. PatchTool 多 so：用 `tools/m0/fixtures/hello.apk` 或 `compat/apks/gba/retra-v1.5.2.apk`，传 `--so payload/native/out/libscan-arm64-v8a.so --so payload/native/out/libscan-x86_64.so` 等，`unzip -l`/python 断言 lib/<abi>/libutil.so 存在、STORED、字节与源 so 一致；旧位置参数单 so 调用也回归一次。
+3. DexDefinal：对 `compat/apks/gba/lemuroid-v1.17.0.apk` 的 `com.swordfish.lemuroid.app.LemuroidApplication` 去 final → 用 python 或 java 验证该 class_def flags 的 0x10 已清、dex sha1/adler 校验正确、其它 zh 条目没变；再 `bash tools/m0/dynboot.sh com.swordfish.lemuroid.app.LemuroidApplication out/dyn-lemuroid.dex`，验证输出含 Boot/Overlay/Native 类。
+4. `git status --short` 确认只改了你范围内的文件。
+回复：① 改动文件与 CLI 契约（给 pi 接线用）；② 自测输出；③ 遗留风险。

@@ -387,7 +387,8 @@ def _(c):
 
     # ---- run 52723360763 的那个洞：PatchTool 的 zipalign 默认路径写死 D:/…/zipalign.exe（Linux runner 上炸）----
     patches = [ln for ln in runsh.splitlines() if "com.ce2apk.m0.PatchTool" in ln]
-    c.ok(len(patches) >= 3, "run.sh 里应有 3 处 PatchTool 调用（--appname / patch 带 so / 无 so），实际 %d" % len(patches))
+    # 2 处：--appname 体检 + 统一的 patch 调用（--so / --dyn 都装在 ${PATCH_ARGS[@]} 里动态拼）
+    c.ok(len(patches) >= 2, "run.sh 里应有 >=2 处 PatchTool 调用（--appname 体检 / 统一 patch），实际 %d" % len(patches))
     for ln in patches:
         c.ok('-Dzipalign="$ZIPALIGN"' in ln, "每个 PatchTool 调用都必须传 -Dzipalign=\"$ZIPALIGN\"：%s" % ln.strip()[:120])
     with open(os.path.join(ROOT, "tools", "m0", "src", "com", "ce2apk", "m0", "PatchTool.java"), encoding="utf-8") as f:
