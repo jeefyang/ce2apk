@@ -1,0 +1,33 @@
+【任务：把 patcher/core 修过的漏洞转化为属性测试】
+仓库：/d/my/ce2apk（分支 main，当前版本 v0.8.1）。先读根目录 AGENTS.md。
+
+背景：主人规则第 3 条 —— 曾经修复过的每一个漏洞/缺陷都要转化为属性测试（property-based：对一类输入断言不变量，不是只回放一个样本）。
+你负责的范围：patcher/core（手机端打包器核心，纯 Java）。
+
+## 只允许改的文件
+- patcher/core/test/**（新增测试）
+- patcher/core/test.sh / test_errors.sh / test_tamper.sh / test_version.sh（接入新测试；尽量新增一个 test_property.sh 并在回复里给命令）
+- 如属性测试暴露真实 bug，可最小修复 patcher/core/src/com/ce2apk/patcher/**，报告里单列说明
+- 不要改：payload/**、core/**、tools/**、prototype/**、patcher/android/**、CHANGELOG.json、dist/**；不要 git commit / push。
+
+## 输入资料
+- docs/review/orca-duel/dev-round9-review-fix-2026-12-29.md、dev-round11-review2-fix-2026-12-29.md
+- docs/review/orca-duel/dev-round13-sig-compat-2026-12-30.md、compat/report.md
+- docs/06-评审记录.md、patcher/core/README.md、patcher/core/src/com/ce2apk/patcher/*.java 注释
+- 现有测试：patcher/core/test/{PatcherTest,PatcherErrorsTest,TamperScanTest,VersionHistoryTest}.java
+
+## 需要覆盖的历史修复点（至少这些，可从文档/代码再补）
+1. Axml：字符串池越界/长整数偏移校验、样式池拒绝、字符串池上限（131072 条）、元素嵌套上限、截断/畸形输入必须抛错而不是越界（随机截断/翻转字节模糊测试不崩、抛受控异常）。
+2. AXML minSdk 只认直接子节点 uses-sdk 的 android:minSdkVersion（0x0101020c）。
+3. dex 序列体检：重复/缺号/前导零/溢出/classes0 编号必须拒（随机编号集不变式）。
+4. ZIP 预算：条目数/单条大小/解压总量/名字+extra+输出大小上限（超限必须 ERR_ZIP_LIMIT）；路径穿越、反斜杠、绝对路径、重名 preflight 拒绝。
+5. ABI 覆盖：空目录不算 ABI；多 ABI 但只给一份 so → ERR_ABI_MISMATCH；同路径 libutil.so 冲突 → ERR_LIB_COLLISION；ELF 校验（非 ELF、位数/架构不符、ET_DYN/程序头非法拒）。
+6. inspect/patch 参数与错误码契约：错误码映射非空、advice 非空（可对 PatcherErrors 全码枚举断言，已有 test_errors 可加属性）。
+7. TamperScan：对随机/边界 dex 字节不崩、hits 结构自洽（count>0、keyword 非空）、summary 与 hits 一致。
+8. VersionHistory：排序/比较的反对称性、传递性、parse 后必有序（随机生成版本号列表）。
+
+## 要求
+- 每条属性测试注释标对应修复（如 `// round11: ZIP 预算`）。
+- 固定随机种子、确定性、总耗时可控（< 30s，注意 patcher/core/test.sh 较重，可把纯 Java 属性测试放进新 test_property.sh 编译 patcher/core/src + 新测试类，复用 PatcherTest 的 fixture 或新造小样本）。
+- 完成后运行 test_version.sh / test_errors.sh / test_tamper.sh / 你的 property 脚本（以及能跑就跑 test.sh），把结尾输出贴回。
+- 回复：① 修复点清单 → 测试名；② 有无暴露真 bug；③ 自测汇总。

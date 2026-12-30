@@ -168,3 +168,10 @@ adb shell rm /data/local/tmp/m6-app-main.png
 - **下载与安装**：`UpdateChecker.downloadApk` 直接下 Release 资产 `CE2APK-Patcher-*.apk` 到 `filesDir/updates/`（先写 `.part` 再改名，带进度条）；`ApkProvider`（纯代码 ContentProvider，authority `${applicationId}.apkprovider`，exported=false + grantUriPermissions）把 APK 以 `content://` 暴露给系统安装器；未授权「安装未知应用」时先跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`。
 - **统一签名**：`app/build.gradle` 的 debug/release 都使用仓库内置 `tools/m0/ce2apk.jks`（alias `ce2apk`，密码 `android`），本地与 CI 产物签名一致（证书 SHA-256 `5d8a2f32…3555`），在线更新下载的包可直接覆盖安装。
 - **实测**：emulator-5554 上装 v0.8.0 → 启动自动发现 v0.8.1 → 下载 478.5 KB → 系统安装器弹出 Update 对话框 → 安装成功，`dumpsys package com.ce2apk.patcher` 显示 `versionName=0.8.1 versionCode=4`；截图 `docs/screenshots/v080-update-found.png`、`v080-unknown-sources-setting.png`、`v080-installer-dialog.png`、`v080-updated-to-081-done.png`、`v081-patched-app.png`。
+
+
+## 11. 应用图标（v0.8.2）
+
+- 图标母版与预览：`docs/icon/ce2apk-icon-1024.png`、`docs/icon/ce2apk-icon-preview.png`。
+- Android 资源：`app/src/main/res/` —— 自适应图标（`mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml`、`drawable/ic_launcher_{background,foreground,monochrome}.xml`、`values/ic_launcher_background.xml`）与旧版回退 `mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher[_round].png`；Manifest 里 `android:icon` / `android:roundIcon` 指向它们。
+- 实测：`emulator-5554` 应用抽屉显示新图标（`docs/screenshots/v081-app-icon.png`）。

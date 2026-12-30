@@ -1,0 +1,31 @@
+【任务：把前端 UI 修过的漏洞转化为属性测试（prototype）】
+仓库：/d/my/ce2apk（分支 main，当前版本 v0.8.1）。先读根目录 AGENTS.md。
+
+背景：主人规则第 3 条 —— 曾经修复过的每一个漏洞/缺陷都要转化为属性测试。你是 UI/前端线（antigravity）。
+你负责的范围：prototype/（单文件 HTML 交互原型 prototype/index.html 与其 headless 测试 prototype/tests/**）。
+
+## 只允许改的文件
+- prototype/tests/**（新增属性测试脚本）
+- prototype/index.html（只有为可测性或修真 bug 才动，别改设计/布局风格）
+- prototype/README.md（补运行说明）
+- 不要改：其他目录（patcher、payload、core、tools、CHANGELOG.json、dist）；不要 git commit / push。
+
+## 输入资料
+- prototype/README.md、prototype/tests/properties.mjs（已有 40 条属性测试，学习其写法与跑法）
+- docs/review/orca-duel/mobile-3rounds.md、docs/review/orca-duel/ui-review.md
+- docs/review/orca-duel/dev-round9-review-fix-2026-12-29.md（ui 12 条）、dev-round11-review2-fix-2026-12-29.md（ui 10 条）、dev-round14-landscape-2026-12-30.md（横屏布局）
+- prototype/index.html 里各轮修复的注释（如 hexOf / parseInputValue / kp-open / 44dp 等）
+
+## 需要覆盖的历史修复点（至少这些，可再补）
+1. 数值输入解析：hex 按位宽还原有符号（FFFFFFFF→-1 for i32；FF→-1 for i8；FFFF→-1 for i16）、f32/f64 强制十进制、parseInputValue 与 fmtVal/hexOf 往返一致（随机值×类型×进制）——原型/Node 可测的纯函数就做随机属性。
+2. hexOf 位宽格式化：i8/i16 负数 FF/FFFF，f32 永远十进制。
+3. 键盘/输入状态：校验失败保留输入不收键盘；commitKeypadIfOpen 先提交草稿再收键盘；切 Tab/类型/模式/进制一律 hideKeypad 且清输入目标。
+4. 尺寸/布局约束（可在 headless 里量 getBoundingClientRect）：竖屏面板左右各留 8px、max-height 约束；横屏面板/键盘宽度上限 min(480px, 100%-16)（或当前实现的实际约束）；触摸热区下限；chip/undo z-index 层级关系；冻结角标不遮 hint。
+5. 步进器 ±1/±10 不越界（i8/i16/i32 边界）、探针/冻结/撤销等状态机不串（按原型现有模型写属性）。
+
+## 运行方式
+- 现有测试走 headless Chrome CDP（端口 9222，见 prototype/tests/_test*.mjs / properties.mjs 与 README）。先确认本机 Chrome/Edge 可用（如 /c/Program Files/Google/Chrome/Application/chrome.exe --headless --remote-debugging-port=9222 prototype/index.html 或 README 中写的方式）。
+- 新增 `prototype/tests/properties-fixes.mjs`（或扩展 properties.mjs，但保持原 40 条可跑），输出 `属性测试：N 通过 / 0 失败` 风格，失败退出码非 0。
+- 若 headless 浏览器确实不可用，退路：把可测纯函数用 node 抽出来测（用 index.html 里真实函数：从 html 读取 `<script>` 里相关函数段在 node vm 里求值），并在回复说明限制与证据。
+- 完成后贴出运行命令与最后 20 行输出。
+- 回复：① 修复点清单 → 测试名；② 有无暴露真 bug（改了 html 什么）；③ 自测汇总。

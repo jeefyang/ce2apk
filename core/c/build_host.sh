@@ -17,7 +17,7 @@ cd "$(dirname "$0")"
 
 CFLAGS=${CFLAGS:--std=c11 -O2 -Wall -Wextra -Wpedantic}
 LDLIBS=${LDLIBS:--lm}
-SRC="test_core.c ce2apk_core.c"
+SRC="test_core.c test_properties.c ce2apk_core.c"
 OUT=out
 
 # ---------- 选编译器 ----------

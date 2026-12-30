@@ -1,0 +1,32 @@
+【任务：把 payload/java 修过的漏洞转化为属性测试】
+仓库：/d/my/ce2apk（分支 main，当前版本 v0.8.1）。先读根目录 AGENTS.md。
+
+背景：主人规则第 3 条 —— 曾经修复过的每一个漏洞/缺陷都要转化为属性测试（property-based：对一类输入断言不变量，不是只回放一个样本）。
+你负责的范围：payload/java（纯 Java 逻辑层）。
+
+## 只允许改的文件
+- payload/java/test/**（新增/修改测试）
+- payload/java/test.sh（把新测试接入）
+- 如属性测试暴露真实 bug，可最小修复 payload/java/src/com/ce2apk/core/**，并在报告里单列说明（同时保持原测试全绿）
+- 不要改：payload/android/**、patcher/**、core/**、tools/**、prototype/**、CHANGELOG.json、dist/**；不要 git commit / push。
+
+## 输入资料
+- docs/review/orca-duel/dev-round9-review-fix-2026-12-29.md（第 1 轮审查修复）
+- docs/review/orca-duel/dev-round11-review2-fix-2026-12-29.md（第 2 轮审查修复）
+- docs/06-评审记录.md、payload/java/src/com/ce2apk/core/*.java 的注释（「本轮修复」「溢出」「边界」等）
+- payload/java/test/*.java 现有 8 套测试 + ChangelogDataTest
+
+## 需要覆盖的历史修复点（至少这些，可再补充你从文档/代码里找到的）
+1. i64 精度：9007199254740993 经 double 丢精度 → 走精确 long（ValueFormat.parseLong / 精确整数通道），任何 long 值格式化→解析往返守恒。
+2. ValueFormat.parseUnsignedHexLong / compareUnsignedLong：无符号 64 位解析与比较不溢出、与 BigInteger 结果一致；非法输入行为。
+3. RuleSet.resolve 加法溢出返回 -1（不疯狂回绕）；CwCheat.relativeOffset 减法溢出抛 ArithmeticException、合法负差保留。
+4. ProbeResult：restoreOk=false / RESTORE_FAILED 时绝不建议 freeze；解析各种 verdict 文本不崩、描述非空。
+5. BytesPattern：pat/mask 解析与格式化互逆；全 `??` 被 hasFixedByte 拒绝；非法 hex 报错。
+6. StepInfer / StructLayout / HexCodec：步长推断对等差序列、随机 stride、越界地址不崩；hex 编解码往返、非法输入不崩。
+
+## 要求
+- 每条属性测试在注释里标注它对应的历史修复（如 `// round9: i64 精度`），测试名能看出性质。
+- 用固定随机种子（可循环 200~1000 组随机输入），确定性、总耗时 < 5s。
+- 加入 payload/java/test.sh 的编译与运行列表；新测试类打印 `X 自测：N 通过 / 0 失败` 风格。
+- 完成后运行 `bash payload/java/test.sh` 确认全绿，把最后 15 行输出贴进回复。
+- 回复内容：① 修过的漏洞清单（逐条）→ 对应测试类/方法名；② 是否有测试暴露真 bug（有则说改了什么）；③ 最终自测汇总行。

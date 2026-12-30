@@ -1,5 +1,7 @@
 # CE2APK — 注入式安卓内存修改工具
 
+<p align="center"><img src="docs/icon/ce2apk-icon-1024.png" width="140" alt="CE2APK 图标"></p>
+
 [![CI](https://github.com/jeefyang/ce2apk/actions/workflows/ci.yml/badge.svg)](https://github.com/jeefyang/ce2apk/actions/workflows/ci.yml)
 
 > 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。

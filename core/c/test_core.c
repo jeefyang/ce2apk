@@ -48,7 +48,10 @@ static int has_addr(const Ce2Engine *e, int64_t want) {
     return 0;
 }
 
+void test_properties(void);
+
 int main(void) {
+    test_properties();
     char d[192];
     d[0] = '\0';
 

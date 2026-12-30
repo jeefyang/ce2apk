@@ -9,6 +9,7 @@ public class SelfTest {
     }
 
     public static void main(String[] a) {
+        ScanProperties.run();
         // 1) 精确搜索 + 收敛
         Memory m = new Memory(0x10000, 4096);
         long base = m.base;

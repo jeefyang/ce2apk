@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft luminous outer cyan halo behind scanner ring -->
+    <path
+        android:pathData="M77.34,45.04 A25,25 0 1,1 62.96,30.66"
+        android:strokeColor="#2238BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.4" />
+    <path
+        android:pathData="M77.34,45.04 A25,25 0 1,1 62.96,30.66"
+        android:strokeColor="#3838BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.0" />
+
+    <!-- Elevated dark slate glass core disc (radius 22.3) -->
+    <path android:pathData="M54,31.7 A22.3,22.3 0 1,1 53.99,31.7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="72"
+                android:endY="74"
+                android:startX="36"
+                android:startY="32"
+                android:type="linear">
+                <item android:color="#FF1E2C44" android:offset="0.0" />
+                <item android:color="#FF141C2B" android:offset="0.5" />
+                <item android:color="#FF0C121E" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner top glass specular arc highlight -->
+    <path
+        android:pathData="M32.94,48.36 A21.8,21.8 0 0,1 73.76,44.79"
+        android:strokeColor="#38BAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="0.85" />
+
+    <!-- Main luminous cyan scanner ring (radius 25.0, gap framed at -45 deg) -->
+    <path
+        android:pathData="M77.34,45.04 A25,25 0 1,1 62.96,30.66"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="76"
+                android:endY="76"
+                android:startX="32"
+                android:startY="32"
+                android:type="linear">
+                <item android:color="#FFBAE6FD" android:offset="0.0" />
+                <item android:color="#FF38BDF8" android:offset="0.52" />
+                <item android:color="#FF0284C7" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Four precision scanner reticle ticks (within 66dp safe zone, max r = 30.3 < 33) -->
+    <path
+        android:pathData="M81.9,54 L84.3,54 M54,81.9 L54,84.3 M26.1,54 L23.7,54 M54,26.1 L54,23.7"
+        android:strokeColor="#E038BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <!-- Emerald live-hook / injection beacon at -45 deg (71.68, 36.32) -->
+    <path android:pathData="M71.68,28.82 A7.5,7.5 0 1,1 71.67,28.82 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="71.68"
+                android:centerY="36.32"
+                android:gradientRadius="7.5"
+                android:type="radial">
+                <item android:color="#5510B981" android:offset="0.0" />
+                <item android:color="#0010B981" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp dark bezel separating emerald LED from cyan ring -->
+    <path
+        android:fillColor="#EB0B0F17"
+        android:pathData="M71.68,30.52 A5.8,5.8 0 1,1 71.67,30.52 Z" />
+
+    <!-- Smooth radial gradient emerald LED orb -->
+    <path android:pathData="M71.68,31.97 A4.35,4.35 0 1,1 71.67,31.97 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="70.35"
+                android:centerY="34.95"
+                android:gradientRadius="6.0"
+                android:type="radial">
+                <item android:color="#FFA7F3D0" android:offset="0.0" />
+                <item android:color="#FF10B981" android:offset="0.45" />
+                <item android:color="#FF059669" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle drop shadow behind CE monogram -->
+    <group android:translateY="1.0">
+        <path
+            android:fillColor="#5504070D"
+            android:pathData="M41.4,44.6 L49.45,44.6 A1.95,1.95 0 0,1 49.45,48.5 L43.1,48.5 A1.6,1.6 0 0,0 41.5,50.1 L41.5,57.9 A1.6,1.6 0 0,0 43.1,59.5 L49.45,59.5 A1.95,1.95 0 0,1 49.45,63.4 L41.4,63.4 A3.8,3.8 0 0,1 37.6,59.6 L37.6,48.4 A3.8,3.8 0 0,1 41.4,44.6 Z" />
+        <path
+            android:fillColor="#5504070D"
+            android:pathData="M58.3,44.6 L68.45,44.6 A1.95,1.95 0 0,1 68.45,48.5 L60.5,48.5 L60.5,59.5 L68.45,59.5 A1.95,1.95 0 0,1 68.45,63.4 L58.3,63.4 A1.7,1.7 0 0,1 56.6,61.7 L56.6,46.3 A1.7,1.7 0 0,1 58.3,44.6 Z" />
+        <path
+            android:fillColor="#5504070D"
+            android:pathData="M63.8,52.1 L67.7,52.1 A1.9,1.9 0 0,1 67.7,55.9 L63.8,55.9 A1.9,1.9 0 0,1 63.8,52.1 Z" />
+    </group>
+
+    <!-- Geometric monospace "C" -->
+    <path
+        android:fillColor="#FFF8FAFC"
+        android:pathData="M41.4,44.6 L49.45,44.6 A1.95,1.95 0 0,1 49.45,48.5 L43.1,48.5 A1.6,1.6 0 0,0 41.5,50.1 L41.5,57.9 A1.6,1.6 0 0,0 43.1,59.5 L49.45,59.5 A1.95,1.95 0 0,1 49.45,63.4 L41.4,63.4 A3.8,3.8 0 0,1 37.6,59.6 L37.6,48.4 A3.8,3.8 0 0,1 41.4,44.6 Z" />
+
+    <!-- Geometric monospace "E" frame -->
+    <path
+        android:fillColor="#FFF8FAFC"
+        android:pathData="M58.3,44.6 L68.45,44.6 A1.95,1.95 0 0,1 68.45,48.5 L60.5,48.5 L60.5,59.5 L68.45,59.5 A1.95,1.95 0 0,1 68.45,63.4 L58.3,63.4 A1.7,1.7 0 0,1 56.6,61.7 L56.6,46.3 A1.7,1.7 0 0,1 58.3,44.6 Z" />
+
+    <!-- Signature cyan middle scan-cursor bar of "E" -->
+    <path
+        android:fillColor="#4438BDF8"
+        android:pathData="M63.8,51.2 L67.7,51.2 A2.8,2.8 0 0,1 67.7,56.8 L63.8,56.8 A2.8,2.8 0 0,1 63.8,51.2 Z" />
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M63.8,52.1 L67.7,52.1 A1.9,1.9 0 0,1 67.7,55.9 L63.8,55.9 A1.9,1.9 0 0,1 63.8,52.1 Z" />
+</vector>

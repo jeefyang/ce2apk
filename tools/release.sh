@@ -81,7 +81,7 @@ if [[ ${#NOTES[@]} -eq 0 ]]; then
     exit 2
 fi
 for n in "${NOTES[@]}"; do
-    if [[ -z "${n// /}" ]]; then
+    if [[ -z "${n//[[:space:]]/}" ]]; then
         echo "--note 不能为空" >&2
         exit 2
     fi
@@ -113,10 +113,12 @@ path, version, title, today, dry_run = sys.argv[1:6]
 notes = sys.argv[6:]
 
 def key(v):
+    # 与 Patcher VersionHistory / ChangelogDataTest 同口径：同核心号时 正式版 > 预发布版
     s = v[1:] if v[:1] in ("v", "V") else v
     m = re.split(r"[-+]", s, maxsplit=1)
     core = [int(x) if x.isdigit() else 0 for x in m[0].split(".")]
-    return (core, m[1] if len(m) > 1 else "")
+    pre = m[1] if len(m) > 1 else ""
+    return (core, 0 if pre else 1, pre)
 
 with open(path, encoding="utf-8") as f:
     data = json.load(f)

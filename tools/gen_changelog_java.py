@@ -25,10 +25,13 @@ TARGETS = [
 
 
 def version_key(v):
+    # 排序口径与 ChangelogDataTest.compare / Patcher VersionHistory 一致：
+    # 同核心号时 正式版 > 预发布版（1.0.0 > 1.0.0-beta），预发布版之间按后缀字典序。
     s = v[1:] if v[:1] in ("v", "V") else v
     parts = re.split(r"[-+]", s, maxsplit=1)
     core = [int(x) if x.isdigit() else 0 for x in parts[0].split(".")]
-    return (core, parts[1] if len(parts) > 1 else "")
+    pre = parts[1] if len(parts) > 1 else ""
+    return (core, 0 if pre else 1, pre)
 
 
 def java_str(s):

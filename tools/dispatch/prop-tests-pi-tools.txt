@@ -1,0 +1,28 @@
+【任务：把脚本/构建/CI/发版修过的漏洞转化为属性测试（其余线）】
+仓库：/d/my/ce2apk（分支 main，当前版本 v0.8.1）。先读根目录 AGENTS.md。
+你是 pi 线：负责「其余」——工具脚本、CI、构建发版相关的属性测试。
+
+## 只允许改的文件
+- tools/**（新增 tools/tests/**、tools/test_tools.sh 等；可改 tools/release.sh / tools/gen_changelog_java.py / tools/ci/release_notes.py 的小 bug）
+- .github/workflows/ci.yml（如果需要把新测试接入 CI 的 test job）
+- 不要改：patcher/**、payload/**、core/**、prototype/**、CHANGELOG.json、dist/**、tools/m0/src/**；不要 git commit / push。
+
+## 输入资料
+- 根目录 README.md、AGENTS.md、CHANGELOG.json
+- tools/release.sh、tools/gen_changelog_java.py、tools/ci/release_notes.py、.github/workflows/ci.yml
+- git log --oneline -30（看近几次修过的脚本/CI bug，例如：先备份后写 CHANGELOG 的回滚 bug、CI tag 拉取冲突、gradlew 可执行位、SDK 路径、产物名带版本号、Release 资产从 stage/*.apk 取）
+
+## 需要覆盖的历史修复点（至少这些，可再补）
+1. tools/release.sh 回滚属性：在临时目录克隆一份仓库（或复制最小文件树）里跑 release.sh 失败路径（如 GRADLE=/nonexistent 或非法参数），断言 CHANGELOG.json 字节级不变、不产生半截版本；--dry-run 不改任何文件；重复版本、低于/等于当前版本、缺 --title、空 --note、非法版本号必须被拒（exit 2/非 0）。
+2. 成功路径属性（可在临时副本跑 --no-push --no-build 真提交？或只验证 python 片段/版本计算）：versionCode+1、releases 倒序、date 格式。
+3. tools/gen_changelog_java.py：幂等（跑两次字节一致）；--check 在漂移时返回非 0；生成内容能编译（javac）且字符串转义对含 `"`、`\\`、换行、中文的 notes 安全；两棵生成树内容一致；排序从新到旧。
+4. tools/ci/release_notes.py：给定 CHANGELOG.json + vX.Y.Z 输出含该版本标题与全部 notes、按生成规则正确、未知 tag 不崩。
+5. CI workflow 静态属性：解析 .github/workflows/ci.yml 断言——产物文件名由 CHANGELOG version 拼接、Release 资产用 stage/*.apk（覆盖带版本号命名）、test job 含 generator --check 与 payload 自测步骤、不泄漏任何 secret 名（只用 GITHUB_TOKEN）。
+6. 若有其他脚本层修过的 bug（tools/m0? 不在范围；只看 tools/ 下非 m0）。
+
+## 要求
+- 用 Python（unittest 或自写 check 风格）或 bash 写测试，放在 tools/tests/，入口 `bash tools/test_tools.sh`（或 python 直接跑），输出 `Tools 属性测试：N 通过 / 0 失败`，失败非 0。
+- 测试要能重复跑、不污染真实仓库（用 temp dir）。
+- 把新测试接入 CI 的 test job（一行步骤即可）；并确认 `python tools/gen_changelog_java.py --check` 仍通过。
+- 完成后运行你的测试入口 + `python tools/gen_changelog_java.py --check`，贴最后 20 行输出。
+- 回复：① 修复点清单 → 测试名；② 有无暴露真 bug（改了什么）；③ 自测汇总。

@@ -1,0 +1,35 @@
+【任务：给 CE2APK Patcher App 设计并接入一个好看的图标】
+仓库：/d/my/ce2apk（分支 main，当前版本 v0.8.1）。先读根目录 AGENTS.md。你是 UI/设计线（antigravity）。
+
+## 背景
+CE2APK 是「注入式安卓内存修改工具」：手机端打包器 App（`patcher/android`）+ 游戏内悬浮面板（深色 slate + 青蓝 accent 风格：BG_WINDOW #0B0F17 / BG_CARD #161D2B / ACCENT #38BDF8 / SUCCESS #10B981 / 等宽 CE 字样 / 悬浮球「CE」）。
+目前 `patcher/android/app` 没有任何 launcher 图标资源（纯代码 UI，零 res），装到手机上是系统默认图标。需要一个有辨识度、好看的应用图标并接入 App。
+
+## 设计要求
+- 主题方向：深色底 + 青蓝高光，体现「内存扫描/修改 / CE / 打包注入」——例如深色圆角底座上做一个「CE」等宽字样或瞄准/波形/内存字节格 + 青色扫描光；简洁、在 48px 小尺寸下仍清晰可辨。
+- 风格贴合项目现有配色（#0B0F17 / #161D2B / #38BDF8 / #10B981），可用微渐变、玻璃高光、细描边；避免复杂细节与小字。
+- 需要同时适配：Android 8+ 自适应图标（自适应前后景安全区 = 中间 66% 直径圆内，前景透明底）、旧版方形/圆角 PNG。
+
+## 产出（可改/可建文件范围，其它文件别动；不要 commit / push）
+- `docs/icon/ce2apk-icon-1024.png`（1024×1024 母版，展示用）
+- `docs/icon/ce2apk-icon-preview.png`（可选：icon 缩略预览拼图 192/144/96/72/48）
+- `patcher/android/app/src/main/res/` 下：
+  - 自适应图标：`mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_round.xml` + `drawable/ic_launcher_foreground.*`（VectorDrawable 或 PNG）+ `values/ic_launcher_background.xml`（纯颜色/渐变）或 mipmap 层；
+  - 旧版回退：`mipmap-mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi` 的 `ic_launcher.png`（48/72/96/144/192）与 `ic_launcher_round.png`（圆形/圆角，可选但建议）。
+- `patcher/android/app/src/main/AndroidManifest.xml`：`<application>` 加 `android:icon="@mipmap/ic_launcher"` 和 `android:roundIcon="@mipmap/ic_launcher_round"`（如做 round）。
+- 可选：README.md 顶部加图标（别大改 README 结构；不做也行）。
+
+## 工具提示
+- 本机 Python 3.13 带 Pillow 11.2（`python` 可直接 `from PIL import Image, ImageDraw, ImageFilter`），Node 22 也有；PNG 可用 Python/Pillow 画（高倍超采样后缩小做抗锯齿），SVG/VectorDrawable 可选。
+- Gradle 构建：`cd /d/my/ce2apk/patcher/android && JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot' /d/tools/gradle-8.11.1/bin/gradle --no-daemon assembleDebug --console=plain`
+- 模拟器 `emulator-5554`（adb：/d/android_sdk/platform-tools/adb.exe，已连，1080×2340）可用。
+
+## 验收（必须实际验证）
+1. `gradle assembleDebug` 成功；`aapt2 dump badging` 能看到 application-icon 指向你的图标（注意 build 里 `buildFeatures.resValues=false` 不影响 res 目录资源编译；若 AGP 对 res 目录/资源命名有报错，修到构建通过）。
+2. `adb install -r` 装上新 APK，打开 App 正常启动（不崩），桌面/应用信息或系统最近任务里能看到新图标（可 `adb shell cmd shortcut`/打开 app drawer 截图，或用 launcher 截图），把截图存到 `docs/screenshots/`（如 `v081-app-icon.png`）。
+3. 截图标母版与预览也放到 docs/icon/ 下，并列在回复里。
+
+## 回复要求
+- 设计说明（1 段：图形/配色/含义）
+- 产出文件清单
+- 构建/安装/截图验证回显（命令行 + 结果）

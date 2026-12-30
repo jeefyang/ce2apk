@@ -168,10 +168,10 @@
   .kp-inline{display:none;border-top:1px solid var(--line);background:#0f151f;padding:8px;gap:6px;flex:0 0 auto;max-height:52%;overflow:auto;min-height:0}
   .kp-inline.on{display:flex;flex-direction:column}
   .kp-inline .head{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);flex-wrap:wrap}
-  .kp-inline .head #kpTitle{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .kp-inline .head #kpTitle{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .kp-inline .head #kpVal{flex:1 1 100%;font-family:var(--mono);color:#e6edf7;font-size:19px;font-weight:700;white-space:nowrap;overflow-x:auto}
   .kp-inline .head #kpVal{order:3}
-  .kp-inline .head .iconbtn{margin-left:auto;order:2}
+  .kp-inline .head .iconbtn{flex:0 0 auto;margin-left:auto;order:2}
   .kp-inline .keys{gap:5px}
   .kp-inline .keys button{padding:9px 0;font-size:13.5px}
   .row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
@@ -976,14 +976,19 @@
   }
   /* 把键盘输入解析成数值：hex 模式下按位宽还原成有符号（FFFFFFFF → -1） */
   function parseInputValueWith(v, type, r){
+    const s = String(v).trim();
+    if (!s) return NaN;
     if (r === 'hex' && type !== 'f32'){
-      const raw = parseInt(String(v).replace(/^0x/i, ''), 16);
+      const clean = s.replace(/^0x/i, '');
+      if (!/^[0-9a-f]+$/i.test(clean)) return NaN;
+      const raw = parseInt(clean, 16);
       if (!Number.isFinite(raw)) return NaN;
       const bits = TSIZE[type] * 8, mod = Math.pow(2, bits);
       if (raw < 0 || raw >= mod) return NaN;
       return raw >= mod / 2 ? raw - mod : raw;
     }
-    return Number(v);
+    if (/^0[xob]/i.test(s)) return NaN;
+    return Number(s);
   }
   function parseInputValue(v, type){ return parseInputValueWith(v, type, radix); }
 
@@ -1091,6 +1096,7 @@
   function hideKeypad(){
     $('#keypad').classList.remove('on');
     $('#panel').classList.remove('kp-open');
+    kpCb = null; kpTarget = ''; kpBuf = ''; kpFresh = false;
   }
   function hideSheets(){
     hideKeypad();
@@ -1650,6 +1656,21 @@
   renderHud();
   syncSearchUi();
   updateHint();
+
+  /* 供属性测试读取内部纯函数与状态（不影响正常 UI 交互） */
+  window.__ce2apkTest = {
+    BASE, SLOTS, GOLD, HP, MAXHP, SHOP_BASE, SHOP_N, TSIZE,
+    hex, bhex, hexOf, fmtVal, prefillVal, parseInputValueWith, parseInputValue,
+    parseBytePattern, readByte, writeByte, readVal, writeVal, readBytesHex, writeBytesHex,
+    typeMin, typeMax, entryVal, entryWrite, editByte, openKeypad, hideKeypad, kpPress,
+    commitKeypadIfOpen,
+    getState: () => ({
+      radix, kpBuf, kpMode, kpTarget, kpFresh, hasKpCb: !!kpCb,
+      S: { hasScan: S.hasScan, candLen: S.cand.length, hasUndo: !!S.undo, meta: S.meta, cond: S.cond, lastWrite: S.lastWrite },
+      addrEntries: addrEntries.map(e => ({ ...e }))
+    }),
+    setRadixForTest: r => { radix = r; }
+  };
 })();
 </script>
 </body>

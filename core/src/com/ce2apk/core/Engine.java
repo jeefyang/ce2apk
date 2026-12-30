@@ -48,6 +48,11 @@ public final class Engine {
 
     // ---------- 再次扫描 ----------
     public int next(Memory m, int mode, double v1) {
+        boolean delta = mode == INC_BY || mode == DEC_BY;
+        if (!Types.isFloat(type)) {
+            if ((mode == EXACT || delta) && !integerArgument(v1)) return -1;
+        } else if (delta && (!Double.isFinite(v1)
+                || (type == Types.F32 && Math.abs(v1) > Float.MAX_VALUE))) return -1;
         pushUndo();
         int[] c = new int[cand.length]; long[] p = new long[cand.length]; int n = 0;
         for (int i = 0; i < cand.length; i++) {
@@ -104,9 +109,7 @@ public final class Engine {
             }
             return true;
         }
-        if (Double.isNaN(value) || Double.isInfinite(value)) return false;
-        if (value != Math.rint(value)) return false;                 // 整数类型不接受小数
-        /* 先按 double 比较范围，避免 (long) 1e30 饱和成 Long.MAX_VALUE 蒙混过关 */
+        if (!integerArgument(value)) return false;
         if (value < (double) Types.minOf(type) || value > (double) Types.maxOf(type)) return false;
         long iv = (long) value;
         if (iv < Types.minOf(type) || iv > Types.maxOf(type)) return false;
@@ -132,8 +135,7 @@ public final class Engine {
             }
         }
         long s = Types.signed(raw, type);
-        if (Double.isNaN(v1) || Double.isInfinite(v1)) return false;
-        if (v1 != Math.rint(v1)) return false;                       // 整数类型用小数搜 → 没有命中
+        if (!integerArgument(v1) || (mode == BETWEEN && !integerArgument(v2))) return false;
         switch (mode) {
             case EXACT: return s == (long) v1;
             case GT: return s > (long) v1;
@@ -179,15 +181,18 @@ public final class Engine {
             case SAME: return d == p;
             case UP: return d > p;
             case DOWN: return d < p;
-            case INC_BY: return sub(d, p) == a;
-            case DEC_BY: return sub(p, d) == a;
+            case INC_BY: return differenceEquals(d, p, a);
+            case DEC_BY: return differenceEquals(p, d, a);
             default: return false;
         }
     }
 
-    /** 有溢出的减法返回“不可能相等”的值（Long.MIN_VALUE 的哨兵用 BigInteger 太重，这里直接退回 double 比较） */
-    private static long sub(long a, long b) {
-        try { return Math.subtractExact(a, b); }
-        catch (ArithmeticException e) { return (a > b) ? Long.MIN_VALUE : Long.MAX_VALUE; }
+    private static boolean integerArgument(double x) {
+        return x >= -0x1p63 && x < 0x1p63 && x == Math.rint(x);
+    }
+
+    private static boolean differenceEquals(long a, long b, long expected) {
+        try { return Math.subtractExact(a, b) == expected; }
+        catch (ArithmeticException e) { return false; }
     }
 }

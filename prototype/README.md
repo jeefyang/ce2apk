@@ -102,11 +102,17 @@
 
 ## 属性测试（把修过的 bug 钉死）
 
-`tests/properties.mjs`：40 条不变量，一条对应一个**曾经修过的漏洞**（键盘内嵌/折叠、无 A-F、预填首键替换、hex 显示一致、撤销恢复条件、0 命中不显示假按钮、越界拦截、Bytes 长度校验、负数补码、撤销 chip、跳转内存、hex 高亮 u16、探针上限 MAXHP、冻结角标、穿透态退出、商店层级、横屏布局…）。
+- `tests/properties.mjs`：40 条不变量，一条对应一个**曾经修过的漏洞**（键盘内嵌/折叠、无 A-F、预填首键替换、hex 显示一致、撤销恢复条件、0 命中不显示假按钮、越界拦截、Bytes 长度校验、负数补码、撤销 chip、跳转内存、hex 高亮 u16、探针上限 MAXHP、冻结角标、穿透态退出、商店层级、横屏布局…）。
+- `tests/properties-fixes.mjs`：31 条历史修复点属性/随机测试（`parseInputValueWith` / `hexOf` / `fmtVal` / `readVal` / `writeVal` 大样本随机往返、`f32` 单精度 `Math.fround()` 搜索、Bytes 通配写不写穿相邻哨兵、校验失败保输入不收键盘、`commitKeypadIfOpen` 目标隔离、`hideKeypad` 清目标回调、多视口 `getBoundingClientRect` 布局与触摸热区约束、z-index 全序、冻结角标与 hint 零重叠、冻结/探针/穿透/商店状态机不串）。
 
 ```bash
-# 起 Chrome 打开 prototype/index.html 并带 --remote-debugging-port=9222
-node tests/properties.mjs        # 40 通过 / 0 失败
+# 方式 1：直接运行 properties-fixes.mjs（未检测到 9222 端口时会自动拉起本机 headless Chrome/Edge，跑完自动退出）
+node prototype/tests/properties-fixes.mjs    # 31 通过 / 0 失败
+
+# 方式 2：复用已启动的 Chrome CDP（端口 9222）同时跑两套属性测试
+"/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --disable-gpu --remote-debugging-port=9222 --window-size=1280,960 prototype/index.html
+node prototype/tests/properties.mjs          # 40 通过 / 0 失败
+node prototype/tests/properties-fixes.mjs    # 31 通过 / 0 失败
 ```
 
 这套测试上线时**当场抓出两个新 bug**（已修）：
@@ -179,6 +185,8 @@ prototype/
 ├── index.html                  # 原型本体（单文件）
 ├── screenshots/                # 自动截图（shot1 ~ shot5）
 └── tests/
+    ├── properties.mjs          # 40 条核心不变量属性测试（CDP）
+    ├── properties-fixes.mjs    # 31 条历史修复点属性/随机测试（支持自动拉起 headless Chrome/Edge）
     ├── _test.mjs               # 无头浏览器跑通整条交互链路（CDP）
     └── _shot.mjs               # 自动截图
 ```

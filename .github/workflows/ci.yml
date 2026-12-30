@@ -79,6 +79,42 @@ jobs:
           JDK: ${{ env.JAVA_HOME }}
         run: bash payload/java/test.sh
 
+      - name: 运行 tools 属性测试（发版脚本 / 生成器 / Release 说明 / CI 静态属性）
+        run: bash tools/test_tools.sh
+
+      - name: 运行 patcher 属性测试（打包器核心不变量）
+        env:
+          JDK: ${{ env.JAVA_HOME }}
+        run: bash patcher/core/test_property.sh
+
+      - name: 运行 core 属性测试（Java SelfTest + C 核心主机自测）
+        env:
+          JDK: ${{ env.JAVA_HOME }}
+        run: |
+          bash core/build.sh
+          bash core/c/build_host.sh
+
+      - name: 运行 payload native 主机属性测试（JNI 探头 / 签名守护）
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+        run: bash payload/native/test_host.sh
+
+      - name: 运行 prototype 前端属性测试（headless Chrome）
+        run: |
+          set -euo pipefail
+          CHROME=""
+          for c in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$c" >/dev/null 2>&1; then CHROME="$(command -v "$c")"; break; fi
+          done
+          if [ -z "$CHROME" ]; then
+            echo "::warning::未检测到 google-chrome / chromium，跳过 prototype 属性测试"
+            exit 0
+          fi
+          export CHROME_PATH="$CHROME"
+          echo "CHROME_PATH=$CHROME_PATH"
+          node --version
+          node prototype/tests/properties-fixes.mjs
+
   build-apk:
     name: 构建 Patcher APK
     runs-on: ubuntu-latest

@@ -26,6 +26,8 @@ def main() -> int:
 
     releases = data.get("releases") or []
     rel = next((r for r in releases if norm(r.get("version")) == want), None)
+    # 产物文件名自 v0.8.0 起带版本号（见 tools/release.sh 的 PATCHER_OUT / GAME_OUT 与 ci.yml 的 stage/ 命名）
+    ver = norm(rel.get("version")) if rel is not None else want
 
     out = []
     if rel is not None:
@@ -48,8 +50,8 @@ def main() -> int:
         "",
         "### 下载",
         "",
-        "- `CE2APK-Patcher-debug.apk` — 打包器 App（debug 签名，可直接 `adb install`）",
-        "- `CE2APK-Game-arm64-test.apk` — 注入测试用游戏包（arm64）",
+        f"- `CE2APK-Patcher-v{ver}.apk` — 打包器 App（仓库内置签名，可直接 `adb install` 或在线更新覆盖安装）",
+        f"- `CE2APK-Game-v{ver}-arm64-test.apk` — 注入测试用游戏包（arm64）",
         "- `SHA256SUMS.txt` — 上面两个包的 SHA-256",
         "",
         "版本号与更新描述来源：仓库根 `CHANGELOG.json`（App 内「版本记录」卡片同源）。",

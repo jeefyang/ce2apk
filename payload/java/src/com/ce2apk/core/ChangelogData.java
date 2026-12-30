@@ -8,10 +8,11 @@ public final class ChangelogData {
     private ChangelogData() {}
 
     /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
-    public static final String VERSION = "0.8.1";
+    public static final String VERSION = "0.8.2";
 
     /** 全部版本号，从新到旧。 */
     public static final String[] VERSIONS = {
+            "0.8.2",
             "0.8.1",
             "0.8.0",
             "0.7.0",
@@ -24,10 +25,12 @@ public final class ChangelogData {
             "2026-12-30",
             "2026-12-30",
             "2026-12-30",
+            "2026-12-30",
     };
 
     /** 每个版本的标题。 */
     public static final String[] TITLES = {
+            "属性测试全覆盖 + 应用图标",
             "统一签名，修复在线更新无法覆盖安装",
             "在线更新、版本号产物名与注入端版本记录",
             "版本追踪与更新日志",
@@ -36,6 +39,11 @@ public final class ChangelogData {
 
     /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
     public static final String[][] NOTES = {
+            {
+                    "把曾经修过的漏洞/缺陷转化为属性测试：新增 payload/java RegressionPropertiesTest（29,660 断言）、patcher/core PatcherPropertyTest（12,847 断言）、core Java ScanProperties + core C test_properties + payload native test_host、prototype 历史修复点属性测试（31 条）、tools 属性测试（29 项），CI 全部接入",
+                    "属性测试暴露并修复：core Java 引擎 i64 越界写入、BETWEEN/再次扫描整数参数截断、差值溢出误命中、浮点差值参数校验；版本排序预发布口径、release.sh 空白 --note 校验、release_notes 下载文件名带版本号；prototype parseInputValue 严格校验与 hideKeypad 状态清理",
+                    "新增 Patcher App 应用图标（深石板底 + CE 扫描环：VectorDrawable 自适应图标 + 5 档 PNG + 1024 母版 docs/icon/）",
+            },
             {
                     "Patcher App 本地构建与 GitHub Actions 构建统一使用仓库内置签名（tools/m0/ce2apk.jks），在线更新下载的 Release APK 可直接覆盖安装升级",
                     "修复：从 GitHub 下载更新包后系统安装器签名不一致（旧版 CI 用临时 debug 证书，INSTALL_FAILED_UPDATE_INCOMPATIBLE）；v0.8.0 及更早从 Release 装的用户需卸载重装一次，此后的版本可在线覆盖升级",

@@ -1,7 +1,17 @@
 {
-  "version": "0.8.1",
-  "versionCode": 4,
+  "version": "0.8.2",
+  "versionCode": 5,
   "releases": [
+    {
+      "version": "0.8.2",
+      "date": "2026-12-30",
+      "title": "属性测试全覆盖 + 应用图标",
+      "notes": [
+        "把曾经修过的漏洞/缺陷转化为属性测试：新增 payload/java RegressionPropertiesTest（29,660 断言）、patcher/core PatcherPropertyTest（12,847 断言）、core Java ScanProperties + core C test_properties + payload native test_host、prototype 历史修复点属性测试（31 条）、tools 属性测试（29 项），CI 全部接入",
+        "属性测试暴露并修复：core Java 引擎 i64 越界写入、BETWEEN/再次扫描整数参数截断、差值溢出误命中、浮点差值参数校验；版本排序预发布口径、release.sh 空白 --note 校验、release_notes 下载文件名带版本号；prototype parseInputValue 严格校验与 hideKeypad 状态清理",
+        "新增 Patcher App 应用图标（深石板底 + CE 扫描环：VectorDrawable 自适应图标 + 5 档 PNG + 1024 母版 docs/icon/）"
+      ]
+    },
     {
       "version": "0.8.1",
       "date": "2026-12-30",

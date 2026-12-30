@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""tools/release.sh 的属性测试。
+
+覆盖的历史修复点：
+  - 2f35194 fix(release): 先备份 CHANGELOG.json 再写入，失败时才能正确回滚
+  - ed4059f release: v0.8.0 版本号产物名（dist/CE2APK-*-v<VER>-*）+ 注入端 ChangelogData 同步
+  - 参数 / 版本校验（重复版本、<= 当前版本、缺 --title、空 --note、非法版本号）必须被拒且不落盘
+  - --dry-run 不改任何文件
+  - 成功路径：versionCode+1、releases 倒序、date=YYYY-MM-DD、commit + tag
+全部在临时仓库副本里跑，不碰真实仓库。
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from harness import ROOT, case, run  # noqa: E402
+
+NOTES_SCRIPT = "release.sh 临时副本"
+
+STUB_TEST = "#!/usr/bin/env bash\necho '== stub 自测 =='\nexit 0\n"
+STUB_TEST_FAIL = "#!/usr/bin/env bash\necho '== stub 自测（故意失败）=='\nexit 1\n"
+STUB_BUILD = """#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p "$(dirname "$0")/build"
+printf 'FAKEDEX' > "$(dirname "$0")/build/payload.dex"
+echo "stub build ok"
+"""
+STUB_RUN = """#!/usr/bin/env bash
+set -euo pipefail
+cp "$1" "$2"
+echo "stub run ok -> $2"
+"""
+
+
+def version_key(v):
+    s = v[1:] if v[:1] in ("v", "V") else v
+    parts = re.split(r"[-+]", s, maxsplit=1)
+    core = [int(x) if x.isdigit() else 0 for x in parts[0].split(".")]
+    return (core, parts[1] if len(parts) > 1 else "")
+
+
+def _w(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def make_repo(test_script=STUB_TEST):
+    """建一个能真跑 release.sh 的最小临时仓库（真实 release.sh / gen_changelog_java.py / CHANGELOG.json，
+    构建与 JDK 自测用 stub 顶替）。返回临时根目录。"""
+    tmp = tempfile.mkdtemp(prefix="ce2apk-release-")
+    shutil.copy2(os.path.join(ROOT, "CHANGELOG.json"), os.path.join(tmp, "CHANGELOG.json"))
+    shutil.copy2(os.path.join(ROOT, ".gitignore"), os.path.join(tmp, ".gitignore"))
+    os.makedirs(os.path.join(tmp, "tools"), exist_ok=True)
+    shutil.copy2(os.path.join(ROOT, "tools", "release.sh"), os.path.join(tmp, "tools", "release.sh"))
+    shutil.copy2(
+        os.path.join(ROOT, "tools", "gen_changelog_java.py"),
+        os.path.join(tmp, "tools", "gen_changelog_java.py"),
+    )
+    # stub 掉 JDK 自测与构建（release.sh 第 2/3 步）
+    _w(os.path.join(tmp, "patcher", "core", "test_version.sh"), test_script)
+    _w(os.path.join(tmp, "payload", "java", "test.sh"), STUB_TEST)
+    _w(os.path.join(tmp, "tools", "m0", "build.sh"), STUB_BUILD)
+    _w(os.path.join(tmp, "tools", "m0", "run.sh"), STUB_RUN)
+    _w(os.path.join(tmp, "tools", "m0", "fixtures", "game.apk"), "FAKEAPK")
+    _w(os.path.join(tmp, "payload", "native", "out", "libscan-arm64-v8a.so"), "FAKESO")
+    os.makedirs(os.path.join(tmp, "patcher", "android", "app", "src", "main", "assets", "payload"), exist_ok=True)
+    os.makedirs(os.path.join(tmp, "dist"), exist_ok=True)
+    for cmd in (
+        ["git", "init", "-q", "-b", "main"],
+        ["git", "config", "user.email", "pi@localhost"],
+        ["git", "config", "user.name", "pi"],
+        ["git", "config", "commit.gpgsign", "false"],
+        ["git", "add", "-A"],
+        ["git", "commit", "-q", "-m", "init"],
+    ):
+        rc, out, err = run(cmd, cwd=tmp)
+        if rc != 0:
+            raise RuntimeError("git 初始化失败：%s %s %s" % (cmd, out, err))
+    return tmp
+
+
+def read_changelog(tmp):
+    with open(os.path.join(tmp, "CHANGELOG.json"), "rb") as f:
+        return f.read()
+
+
+def snapshot(tmp):
+    """除 .git 外全树 sha256 快照。"""
+    snap = {}
+    for dirpath, dirnames, filenames in os.walk(tmp):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in filenames:
+            p = os.path.join(dirpath, fn)
+            with open(p, "rb") as f:
+                snap[os.path.relpath(p, tmp)] = hashlib.sha256(f.read()).hexdigest()
+    return snap
+
+
+def git(tmp, *args):
+    return run(["git"] + list(args), cwd=tmp)
+
+
+def release(tmp, args, env=None):
+    return run(["bash", "tools/release.sh"] + list(args), cwd=tmp, env=env)
+
+
+# --------------------------------------------------------------------------- #
+# 1. 参数与版本校验：非法输入必须被拒，且 CHANGELOG.json 一个字节都不能变
+# --------------------------------------------------------------------------- #
+@case("release.sh 校验：非法版本号/重复版本/<=当前版本/缺 title/空 note/未知参数 全部被拒且 CHANGELOG.json 字节不变")
+def _(c):
+    tmp = make_repo()
+    try:
+        before = read_changelog(tmp)
+        cases = [
+            (["abc", "--title", "T", "--note", "N"], "2", "版本号格式不对"),
+            (["0.9", "--title", "T", "--note", "N"], "2", "版本号格式不对"),
+            (["1.2.3.4", "--title", "T", "--note", "N"], "2", "版本号格式不对"),
+            (["0.9.0", "--title", "T", "--note", "N", "--bogus"], "2", "未知参数"),
+            (["0.9.0", "--note", "N"], "2", "缺少 --title"),
+            (["0.9.0", "--title", "", "--note", "N"], "2", "缺少 --title"),
+            (["0.9.0", "--title", "T"], "2", "至少传一条 --note"),
+            (["0.9.0", "--title", "T", "--note", ""], "2", "--note 不能为空"),
+            (["0.9.0", "--title", "T", "--note", "   "], "2", "--note 不能为空"),
+            # 空白（制表符）也算空 —— 旧实现只 strip 空格，会漏
+            (["0.9.0", "--title", "T", "--note", "\t"], "2", "--note 不能为空"),
+            # 等于当前版本 / 低于当前版本 / 历史里已存在的版本
+            (["0.8.1", "--title", "T", "--note", "N"], "1", "已存在于 CHANGELOG.json"),
+            (["0.7.5", "--title", "T", "--note", "N"], "1", "必须大于当前版本"),
+            (["0.8.1-beta.1", "--title", "T", "--note", "N"], "1", "必须大于当前版本"),
+            (["0.7.0", "--title", "T", "--note", "N"], "1", "已存在于 CHANGELOG.json"),
+        ]
+        for args, want_rc, want_msg in cases:
+            rc, out, err = release(tmp, args)
+            c.eq(str(rc), want_rc, "参数 %r 的退出码" % (args,))
+            c.ok(want_msg in (out + err), "参数 %r 的错误信息应含 %r，实际：%s" % (args, want_msg, (out + err).strip()[:200]))
+            c.eq(read_changelog(tmp), before, "参数 %r 失败后 CHANGELOG.json 必须字节不变" % (args,))
+        # 没有产生任何 commit / tag
+        rc, out, _ = git(tmp, "rev-list", "--count", "HEAD")
+        c.eq(out.strip(), "1", "失败路径不应产生提交")
+        rc, out, _ = git(tmp, "tag", "-l")
+        c.eq(out.strip(), "", "失败路径不应产生 tag")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh --help / 无参数：exit 0，打印用法，不改文件")
+def _(c):
+    tmp = make_repo()
+    try:
+        before = snapshot(tmp)
+        for args in (["--help"], ["-h"], []):
+            rc, out, _ = release(tmp, args)
+            c.eq(rc, 0, "%r 应 exit 0" % (args,))
+            c.ok("release.sh" in out and "--dry-run" in out, "%r 应打印用法，实际前 80 字：%r" % (args, out[:80]))
+        c.eq(snapshot(tmp), before, "--help 不应改动任何文件")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# 2. --dry-run：一个字节都不能落盘
+# --------------------------------------------------------------------------- #
+@case("release.sh --dry-run：不改任何文件、不提交、不打 tag，但打印将写入的版本记录")
+def _(c):
+    tmp = make_repo()
+    try:
+        before = snapshot(tmp)
+        rc, out, err = release(
+            tmp, ["0.9.0", "--title", "预演标题", "--note", "预演描述一", "--note", "预演描述二", "--dry-run"]
+        )
+        c.eq(rc, 0, "--dry-run 退出码（stderr=%s）" % err.strip()[-200:])
+        c.eq(snapshot(tmp), before, "--dry-run 不得改动任何文件")
+        c.ok("预演标题" in out and "预演描述二" in out, "--dry-run 应打印将要写入的版本记录")
+        c.ok("versionCode=5" in out, "--dry-run 应打印 versionCode+1（期望 versionCode=5）")
+        rc, out, _ = git(tmp, "status", "--porcelain")
+        c.eq(out.strip(), "", "--dry-run 后工作区应干净")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# 3. 回滚属性（历史 bug 2f35194：先写后备份 → 无法回滚）
+# --------------------------------------------------------------------------- #
+def _assert_rolled_back(c, tmp, before_bytes, label):
+    c.eq(read_changelog(tmp), before_bytes, "%s：CHANGELOG.json 必须回滚成字节级原样" % label)
+    rc, out, _ = git(tmp, "diff", "--quiet", "--", "CHANGELOG.json")
+    c.eq(rc, 0, "%s：git diff 里 CHANGELOG.json 应无改动" % label)
+    data = json.loads(read_changelog(tmp).decode("utf-8"))
+    c.ok(
+        all(r["version"] != "0.9.0" for r in data["releases"]) and data["version"] != "0.9.0",
+        "%s：不得留下半截版本 v0.9.0" % label,
+    )
+    rc, out, _ = git(tmp, "rev-list", "--count", "HEAD")
+    c.eq(out.strip(), "1", "%s：不得产生提交" % label)
+    rc, out, _ = git(tmp, "tag", "-l")
+    c.eq(out.strip(), "", "%s：不得打 tag" % label)
+
+
+@case("release.sh 回滚：第 2 步自测失败 → CHANGELOG.json 字节级还原、无半截版本/提交/tag")
+def _(c):
+    tmp = make_repo(test_script=STUB_TEST_FAIL)
+    try:
+        before = read_changelog(tmp)
+        rc, out, err = release(
+            tmp, ["0.9.0", "--title", "回滚用例", "--note", "n1", "--no-build", "--no-push"]
+        )
+        c.ok(rc != 0, "自测失败时 release.sh 应非 0 退出（实际 %d）" % rc)
+        c.ok("已回滚" in err, "应提示已回滚 CHANGELOG.json，实际 stderr：%s" % err.strip()[-200:])
+        _assert_rolled_back(c, tmp, before, "step2 失败")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh 回滚：GRADLE=/nonexistent（构建段失败，CHANGELOG 早已写入）→ 字节级还原、无半截版本/提交/tag")
+def _(c):
+    tmp = make_repo()
+    try:
+        before = read_changelog(tmp)
+        rc, out, err = release(
+            tmp,
+            ["0.9.0", "--title", "回滚用例2", "--note", "n1", "--no-push"],
+            env={"GRADLE": "/nonexistent/gradle"},
+        )
+        c.ok(rc != 0, "gradle 缺失时应非 0 退出（实际 %d）" % rc)
+        c.ok("找不到 gradle" in err, "应提示找不到 gradle，实际 stderr：%s" % err.strip()[-200:])
+        _assert_rolled_back(c, tmp, before, "gradle 缺失")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# 4. 成功路径属性
+# --------------------------------------------------------------------------- #
+@case("release.sh 成功路径（--no-build --no-push）：versionCode+1 / releases 倒序 / date=YYYY-MM-DD / commit+tag / ChangelogData 同步")
+def _(c):
+    tmp = make_repo()
+    try:
+        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
+            old = json.load(f)
+        old_bytes = read_changelog(tmp)
+        rc, rel_out, err = release(
+            tmp,
+            ["0.9.0", "--title", "成功路径", "--note", "描述一", "--note", "描述二", "--no-build", "--no-push"],
+        )
+        c.eq(rc, 0, "成功路径退出码（stderr=%s）" % err.strip()[-300:])
+        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
+            new = json.load(f)
+
+        c.eq(new["version"], "0.9.0", "顶层 version")
+        c.eq(new["versionCode"], old["versionCode"] + 1, "versionCode 必须 +1")
+        c.eq(len(new["releases"]), len(old["releases"]) + 1, "releases 条数 +1")
+        top = new["releases"][0]
+        c.eq(top["version"], "0.9.0", "新版本应插到最顶")
+        c.eq(top["title"], "成功路径", "标题")
+        c.eq(top["notes"], ["描述一", "描述二"], "notes 顺序与内容")
+        today = datetime.date.today().strftime("%Y-%m-%d")
+        c.ok(re.fullmatch(r"\d{4}-\d{2}-\d{2}", top["date"]) is not None, "date 必须是 YYYY-MM-DD")
+        c.eq(top["date"], today, "date 应为今天")
+        # 倒序
+        keys = [version_key(r["version"]) for r in new["releases"]]
+        c.ok(keys == sorted(keys, reverse=True), "releases 必须按版本号从新到旧：%r" % [r["version"] for r in new["releases"]])
+        c.eq(len({r["version"] for r in new["releases"]}), len(new["releases"]), "版本号不得重复")
+        # 老条目原样保留
+        c.eq(new["releases"][1:], old["releases"], "历史 release 条目不得被改写")
+        c.ok(read_changelog(tmp) != old_bytes, "CHANGELOG.json 应被真实改写")
+        c.ok(read_changelog(tmp).endswith(b"}\n") or read_changelog(tmp).endswith(b"}"), "JSON 结尾格式")
+        # commit + tag
+        rc, out, _ = git(tmp, "tag", "-l", "v0.9.0")
+        c.eq(out.strip(), "v0.9.0", "必须打 tag v0.9.0")
+        rc, out, _ = git(tmp, "log", "-1", "--pretty=%s")
+        c.eq(out.strip(), "release: v0.9.0 成功路径", "提交标题")
+        rc, out, _ = git(tmp, "log", "-1", "--pretty=%b")
+        c.ok("描述一" in out and "描述二" in out, "提交正文应包含全部 notes，实际：%r" % out)
+        rc, out, _ = git(tmp, "status", "--porcelain")
+        c.eq(out.strip(), "", "发版后工作区应干净（ChangelogData 一起提交）")
+        # 注入端 ChangelogData 与 CHANGELOG 同步
+        rc, out, err = run([sys.executable, "tools/gen_changelog_java.py", "--check"], cwd=tmp)
+        c.eq(rc, 0, "临时仓库里 ChangelogData 应与 CHANGELOG.json 同步（%s）" % (out + err).strip()[-200:])
+        # 提示 --no-push 未推送
+        c.ok("--no-push" in rel_out and "未推送" in rel_out, "应提示 --no-push 未推送，实际：%r" % rel_out.strip()[-160:])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh 连续两次发版：versionCode 逐次 +1、仍倒序、版本号不重复；重复同版本第二次被拒")
+def _(c):
+    tmp = make_repo()
+    try:
+        rc, out, err = release(tmp, ["0.9.0", "--title", "第一次", "--note", "a", "--no-build", "--no-push"])
+        c.eq(rc, 0, "第一次发版（%s）" % err.strip()[-200:])
+        rc, out, err = release(tmp, ["0.10.0", "--title", "第二次", "--note", "b", "--no-build", "--no-push"])
+        c.eq(rc, 0, "第二次发版（%s）" % err.strip()[-200:])
+        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        c.eq(data["version"], "0.10.0", "版本号比较必须按数值（0.10.0 > 0.9.0）")
+        c.eq(data["versionCode"], 6, "两次发版后 versionCode 应 +2")
+        c.eq([r["version"] for r in data["releases"][:2]], ["0.10.0", "0.9.0"], "最新两条顺序")
+        keys = [version_key(r["version"]) for r in data["releases"]]
+        c.ok(keys == sorted(keys, reverse=True), "倒序不变量")
+        c.eq(len({r["version"] for r in data["releases"]}), len(data["releases"]), "版本号不重复")
+        before = read_changelog(tmp)
+        rc, out, err = release(tmp, ["0.10.0", "--title", "重复", "--note", "c", "--no-build", "--no-push"])
+        c.ok(rc == 1, "重复版本应被拒（实际 %d）" % rc)
+        c.ok("已存在于 CHANGELOG.json" in (out + err), "重复版本提示")
+        c.eq(read_changelog(tmp), before, "被拒后文件字节不变")
+        rc, out, _ = git(tmp, "tag", "-l")
+        c.eq(sorted(out.split()), ["v0.10.0", "v0.9.0"], "tag 集合")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh 参数里的引号/反斜杠/换行/中文原样写进 CHANGELOG.json（JSON 往返不丢不改）")
+def _(c):
+    tmp = make_repo()
+    try:
+        title = '标题 "引号" \\ 反斜杠 与\t制表'
+        n1 = '第一行\n第二行 "quoted" \\n 不是转义'
+        n2 = "中文 · 全角，标点；以及 emoji 🚀"
+        rc, out, err = release(tmp, ["0.9.0", "--title", title, "--note", n1, "--note", n2, "--no-build", "--no-push"])
+        c.eq(rc, 0, "特殊字符发版退出码（%s）" % err.strip()[-300:])
+        with open(os.path.join(tmp, "CHANGELOG.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        c.eq(data["releases"][0]["title"], title, "标题往返一致")
+        c.eq(data["releases"][0]["notes"], [n1, n2], "notes 往返一致")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh 产物命名：PATCHER/GAME 名带版本号，且与 CI 的命名模板一致")
+def _(c):
+    with open(os.path.join(ROOT, "tools", "release.sh"), encoding="utf-8") as f:
+        sh = f.read()
+    c.ok('PATCHER_OUT="dist/CE2APK-Patcher-v${VERSION}.apk"' in sh, "release.sh 的 Patcher 产物名应带版本号")
+    c.ok('GAME_OUT="dist/CE2APK-Game-v${VERSION}-arm64-test.apk"' in sh, "release.sh 的 Game 产物名应带版本号")
+    c.ok('sha256sum "$(basename "$PATCHER_OUT")" "$(basename "$GAME_OUT")" > SHA256SUMS.txt' in sh, "SHA256SUMS 应覆盖两个产物")
+    c.ok(sh.count('for f in "$ROOT"/dist/CE2APK-Game-*.apk') == 1 and sh.count('for f in "$ROOT"/dist/CE2APK-Patcher-*.apk') == 1,
+         "应清理 dist/ 里旧版本号的产物（各一处 nullglob 循环）")
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+        ci = f.read()
+    c.ok('PATCHER="CE2APK-Patcher-v${VER}.apk"' in ci, "CI 的 Patcher 产物命名与 release.sh 一致")
+    c.ok('GAME="CE2APK-Game-v${VER}-arm64-test.apk"' in ci, "CI 的 Game 产物命名与 release.sh 一致")

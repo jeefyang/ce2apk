@@ -1,0 +1,32 @@
+【任务：把 core 引擎 / payload native 修过的漏洞转化为属性测试】
+仓库：/d/my/ce2apk（分支 main，当前版本 v0.8.1）。先读根目录 AGENTS.md。
+
+背景：主人规则第 3 条 —— 曾经修复过的每一个漏洞/缺陷都要转化为属性测试（property-based）。
+你负责的范围：core/（Java 语义基准 + C 引擎）与 payload/native/（C 载荷，主机可测部分）。
+
+## 只允许改的文件
+- core/src/**、core/c/**（含 test_core.c / test_long_same.c / build_host.sh 等）
+- payload/native/**（源码与主机测试；不要改 payload/native/out 里的 .so 产物，不要跑 NDK 重编三 ABI 除非必要且别把二进制变动算进成果）
+- 如属性测试暴露真实 bug，可最小修复并在报告里单列
+- 不要改：patcher/**、payload/java/**、payload/android/**、tools/**、prototype/**、CHANGELOG.json、dist/**；不要 git commit / push。
+
+## 输入资料
+- docs/review/orca-duel/dev-round9-review-fix-2026-12-29.md（native 12 条）
+- docs/review/orca-duel/dev-round11-review2-fix-2026-12-29.md（native 9 条）
+- docs/review/orca-duel/dev-round13-sig-compat-2026-12-30.md（sig_guard / 多进程）
+- docs/06-评审记录.md、core/README.md、core/c/README.md、payload/native/README.md 与源码注释
+
+## 需要覆盖的历史修复点（至少这些，可从文档/代码再补）
+1. core 扫描语义（Java SelfTest + C）：EXACT/GT/LT/BETWEEN/UNKNOWN × CHANGED/SAME/UP/DOWN/INC_BY/DEC_BY 的类型处理（有符号 i8/i16/i32/i64、f32/f64、NaN）；BETWEEN 反向区间；align 对齐扫描；字节通配；undo 层级；随机内存镜像 + 随机操作序列不变量（命中地址必满足谓词、next 是 first 子集、undo 还原前态、write 后读回一致且范围/补码/浮点正确）。
+2. round9 native 修复：mem_io 分块快照失败跳过、EPERM/ENOSYS 分别按读/写方向降级；8 槽探针区间占位锁；探针条件回滚 restore=conflict；取消 generation 隔离旧线程结果；空结果不冲 undo；maps 每次独立分配、非法 UTF-8 转义、4096 截断扩容。
+3. round11 native 修复：短写三态（短写不算成功、保留长度）；探针写前复查；freezeLong 方向降级；差值/double 边界统一；按页重试 + 不完整标记；maps 扩容。
+4. sig_guard：handler 保存并链回旧 handler（SIG_DFL/SIG_IGN/函数指针三分支）、受保护读失败返回失败不崩。
+5. 多进程判定 Boot.currentProcessName 边界（读不到进程名当主进程等——若在 Java 侧不归你，可屋里归你则补）。
+
+## 要求
+- 主机可跑：core/c/build_host.sh（先用 JDK/gcc 实际跑通确认环境；runner 里其实有 gcc? 本机用原有脚本）。为 C 引擎加属性测试（固定种子随机 + 边界枚举）。
+- Java core：`bash core/build.sh` 跑 SelfTest，可加属性测试文件（保持纯 Java release 8 兼容）。
+- payload/native 里主机能编译的纯逻辑函数就写主机 C 测试（放进 payload/native 或 core/c 的测试脚本里）；依赖 Android 的 JNI 路径不要求设备测试，但要把可抽离的纯逻辑断言覆盖。
+- 每条属性注释标明来源修复（`// round9-native: ...`）。
+- 完成后运行 `bash core/c/build_host.sh`、`bash core/build.sh` 与你的 native 主机测试，输出贴回。
+- 回复：① 修复点清单 → 测试名；② 有无暴露真 bug；③ 自测汇总。
