@@ -3,17 +3,17 @@
 本文件面向所有在本仓库（`/d/my/ce2apk`，GitHub `jeefyang/ce2apk`，分支 `main`）工作的会话、bot 与子 agent。
 动手前先看：`docs/00-README.md`（文档索引）、`docs/08-当前状态.md`（当前状态）、根目录 `CHANGELOG.json`（版本记录）。
 
-## 一、任务分级与派发（主人 2026-12-30 定下的规则）
+## 一、任务分级、派发与子 agent 分工（主人 2026-12-30 定下的规则）
 
-先判断任务的**难度和大小**，再决定谁来做；**不能一个人在一个会话里把中等以上任务全包**：
-
-- **小任务**（单点改动、1–2 个文件、当前会话内带验证就能收口）：
-  当前会话直接做完，不用派发。
-- **中等 / 大任务、跨多模块任务**（例如：打包器 App + 注入载荷 + UI + 发版脚本一起改）：
-  1. 先拆成**互不重叠**的子任务，每个写清：目标、涉及文件/目录、验收信号（命令/断言/预期回显）。
-  2. 用 `orca agent launch` 派发给子 agent 并行做；任务书可放 `tools/dispatch/spec-*.txt`。
-  3. 主控只做拆解、派发、跟踪（`orca agent list|show|read|send`）、验收、合并，以及最终构建/发版；记下每个子 agent 的会话 id。
-  4. 可用子 agent：`orca agent installed`（claude / codex / opencode / pi / omp / copilot / zcode / antigravity / dsh）。
+- **bot = 管理总线**：负责和主人聊天了解细节、拆解任务、派发子 agent、跟踪（`orca agent list|show|read|send`）、
+  验收、合并、构建发版，并记下每个子 agent 的会话 id。**不一个人在一个会话里把活全包**。
+- **小修改也派给子 agent 的 `pi` 去处理**；中等/大任务先拆成互不重叠的子任务
+  （目标 / 涉及文件 / 验收信号写进 `tools/dispatch/spec-*.txt` 或 prompt），用 `orca agent launch` 并行派发。
+- **子 agent 分工**：
+  - `codex`：严谨逻辑 —— 算法 / 语义 / 数值 / 格式解析 / 并发 / 签名 / 核心引擎与严谨测试推理。
+  - `antigravity`：前端 UI 设计 —— HTML 原型、Android 面板 UI、交互 / 视觉 / 布局。
+  - `pi`：包揽其余 —— 脚本、CI、构建发版、文档、混合杂项、小修改。
+  - 可用子 agent：`orca agent installed`（claude / codex / opencode / pi / omp / copilot / zcode / antigravity / dsh）。
 - **独立审查**（挑刺、交叉验证、代码评审）：派给另一个子 agent 做只读评审（不要改文件），主控负责收口修改；
   不要自己既当运动员又当裁判。
 - 汇报时说清：怎么拆的、派给谁了、哪些是自己做的、验证证据是什么。
@@ -66,3 +66,10 @@ Patcher App 构建：`cd patcher/android && ./gradlew assembleDebug`（JDK 21 + 
 - 不手改生成文件：`payload/*/.../ChangelogData.java`、`patcher/android/app/build/` 下产物。
 - 不把 `out/`、`compat/apks/`、各 `build/`、`.gradle/`、`local.properties`、`orca_ctx.json` 提交进仓库（见 `.gitignore`）。
 - 不在未跑相关自测、未实际验证（构建/模拟器/接口回显）的情况下宣称通过或成功。
+
+## 五、漏洞 → 属性测试（主人 2026-12-30 定下的规则）
+
+- **曾经修复过的每一个漏洞 / 缺陷都要转化为属性测试**（property-based：对一类输入断言不变量，
+  而不只是回放那一个样本）。
+- 以后修 bug：修复的同时补上对应的属性测试，再提交。
+- 历史修复补测的清单来自 `docs/review/orca-duel/*`、`compat/report.md` 以及各次 review/修 bug 提交。
