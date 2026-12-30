@@ -1,5 +1,7 @@
 # CE2APK — 注入式安卓内存修改工具
 
+[![CI](https://github.com/jeefyang/ce2apk/actions/workflows/ci.yml/badge.svg)](https://github.com/jeefyang/ce2apk/actions/workflows/ci.yml)
+
 > 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。
 > 目标场景：非联网的模拟器（GBA / PSP）与单机游戏（Unity / 原生 / Godot）。
 
@@ -47,14 +49,32 @@ bash tools/release.sh 0.7.1 --title "版本标题" --note "更新描述1" --note
 ## 构建
 
 ```bash
-# 打包器 App（需要 JDK 21 + Android SDK 35 + Gradle 8.11.1）
-cd patcher/android && gradle assembleDebug
+# 打包器 App（需要 JDK 21 + Android SDK 35；Gradle 走仓库自带的 wrapper 8.11.1）
+cd patcher/android && ./gradlew assembleDebug
 
 # 主机自测
 bash patcher/core/test.sh
 bash patcher/core/test_errors.sh
+bash patcher/core/test_tamper.sh
 bash patcher/core/test_version.sh
 ```
+
+## 自动打包（GitHub Actions）
+
+工作流：[`.github/workflows/ci.yml`](.github/workflows/ci.yml)，不需要配任何 secret（用内置 `GITHUB_TOKEN`）。
+
+| 触发 | 做什么 |
+|---|---|
+| push 到 `main` | 跑 4 个主机自测 → `./gradlew assembleDebug` → 校验 APK 的 `versionName`/`versionCode` 与 `CHANGELOG.json` 一致、`assets/changelog.json` 存在 → 上传 artifact `ce2apk-apk`（APK + `SHA256SUMS.txt`） |
+| push tag `v*` | 同上构建，并自动创建 GitHub Release，附加 `CE2APK-Patcher-debug.apk`、`CE2APK-Game-arm64-test.apk`、`SHA256SUMS.txt`；Release 说明由 `tools/ci/release_notes.py` 从 `CHANGELOG.json` 对应版本条目生成 |
+| pull_request | 只跑自测 + 构建，不发布 |
+| 手动 Actions → CI → Run workflow | 填 `release_tag`（如 `v0.7.0`）可对已有 tag 补发/重发 Release；留空则只构建 |
+
+发版流程不变：本地 `bash tools/release.sh 0.7.1 --title "…" --note "…"` 推 tag 之后，GitHub 自动出包并挂到 Releases。
+
+- 下载构建产物：仓库 Actions 页 → 对应 run → Artifacts `ce2apk-apk`，或 Releases 页直接下。
+- JDK 用 Temurin 21；Android SDK 由 `android-actions/setup-android` 安装 `platforms;android-35` 与 `build-tools;35.0.1`。
+- `patcher/android/gradle.properties` 里的 `org.gradle.java.home` 是 Windows 本机路径，CI 用 `-Dorg.gradle.java.home=$JAVA_HOME` 覆盖。
 
 ## 文档
 

@@ -1,0 +1,198 @@
+name: CI
+
+# 触发：
+#   - push 到 main：跑自测 + 构建 APK，产物上传为 artifact
+#   - push tag v*：同样构建，并自动创建 / 更新 GitHub Release，附带 APK 与 SHA256SUMS
+#   - pull_request：只跑自测 + 构建，不发布
+#   - 手动 workflow_dispatch：可以填一个已有 tag 补发 Release，留空则只构建
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '已存在的 tag（如 v0.7.0）：手动补发 GitHub Release；留空则只构建'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  JDK_VERSION: '21'
+  ANDROID_PLATFORM: android-35
+  ANDROID_BUILD_TOOLS: 35.0.1
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+jobs:
+  test:
+    name: 主机自测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 JDK ${{ env.JDK_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JDK_VERSION }}
+
+      - name: 安装 Android cmdline-tools
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 platform 35 与 build-tools 35.0.1
+        run: sdkmanager "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+
+      - name: 运行核心自测
+        env:
+          JDK: ${{ env.JAVA_HOME }}
+          SDK: ${{ env.ANDROID_SDK_ROOT }}
+        run: |
+          set -euo pipefail
+          echo "JDK=$JDK  SDK=$SDK"
+          bash patcher/core/test_version.sh
+          bash patcher/core/test_errors.sh
+          bash patcher/core/test_tamper.sh
+          bash patcher/core/test.sh
+
+  build-apk:
+    name: 构建 Patcher APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 JDK ${{ env.JDK_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JDK_VERSION }}
+
+      - name: 安装 Android cmdline-tools
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 platform 35 与 build-tools 35.0.1
+        run: sdkmanager "platforms;${{ env.ANDROID_PLATFORM }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+
+      - name: 启用 Gradle 缓存（wrapper 8.11.1）
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 构建 assembleDebug（versionName/versionCode 取自 CHANGELOG.json）
+        working-directory: patcher/android
+        # 本机 gradle.properties 里的 org.gradle.java.home 是 Windows 路径，这里用命令行覆盖成 runner 的 JDK
+        run: ./gradlew --no-daemon --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME" assembleDebug
+
+      - name: 校验 APK 版本号与 CHANGELOG.json 一致
+        run: |
+          set -euo pipefail
+          APK=patcher/android/app/build/outputs/apk/debug/app-debug.apk
+          ls -la "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS/aapt2" dump badging "$APK" | head -1 | tee badging.txt
+          python3 - <<'PY'
+          import json, re, sys
+          data = json.load(open("CHANGELOG.json", encoding="utf-8"))
+          want_name = str(data["version"])
+          want_code = int(data["versionCode"])
+          line = open("badging.txt", encoding="utf-8").read().strip()
+          name = re.search(r"versionName='([^']*)'", line).group(1)
+          code = int(re.search(r"versionCode='([^']*)'", line).group(1))
+          print(f"APK versionName={name} versionCode={code}")
+          print(f"CHANGELOG version={want_name} versionCode={want_code}")
+          if name != want_name or code != want_code:
+              sys.exit("FAIL: APK 版本号与 CHANGELOG.json 不一致")
+          print("OK: 版本号一致")
+          PY
+
+      - name: 校验 APK 内含 assets/changelog.json
+        run: |
+          set -euo pipefail
+          APK=patcher/android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS/aapt2" dump resources "$APK" >/dev/null
+          python3 - "$APK" <<'PY'
+          import sys, zipfile, json
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = z.namelist()
+              assert "assets/changelog.json" in names, "APK 缺少 assets/changelog.json"
+              data = json.loads(z.read("assets/changelog.json").decode("utf-8"))
+          print(f"OK: assets/changelog.json 含 {len(data.get('releases', []))} 条版本记录，当前 v{data['version']}")
+          PY
+
+      - name: 准备产物（镜像 dist/）
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+          cp patcher/android/app/build/outputs/apk/debug/app-debug.apk stage/CE2APK-Patcher-debug.apk
+          cp dist/CE2APK-Game-arm64-test.apk stage/
+          (cd stage && sha256sum CE2APK-Patcher-debug.apk CE2APK-Game-arm64-test.apk | tee SHA256SUMS.txt)
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ce2apk-apk
+          path: stage/
+          retention-days: 30
+
+  release:
+    name: 发布 GitHub Release
+    needs: [test, build-apk]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: 解析 tag
+        id: tag
+        env:
+          TAG_INPUT: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          tag="$TAG_INPUT"
+          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
+          case "$tag" in
+            v*) ;;
+            *) echo "tag 必须以 v 开头：$tag" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release tag = $tag"
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ce2apk-apk
+          path: stage
+
+      - name: 从 CHANGELOG.json 生成 Release 说明
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/release_notes.py CHANGELOG.json "$TAG" | tee RELEASE_NOTES.md
+
+      - name: 创建 / 更新 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，更新说明与产物"
+            gh release edit "$TAG" --title "CE2APK $TAG" --notes-file RELEASE_NOTES.md
+            gh release upload "$TAG" stage/CE2APK-Patcher-debug.apk stage/CE2APK-Game-arm64-test.apk stage/SHA256SUMS.txt --clobber
+          else
+            echo "新建 Release $TAG"
+            gh release create "$TAG" \
+              stage/CE2APK-Patcher-debug.apk \
+              stage/CE2APK-Game-arm64-test.apk \
+              stage/SHA256SUMS.txt \
+              --title "CE2APK $TAG" \
+              --notes-file RELEASE_NOTES.md \
+              --verify-tag
+          fi
+          gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[].name]}'

@@ -4,7 +4,7 @@
 # 用法：bash patcher/core/test_errors.sh
 set -uo pipefail
 
-JDK="/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"
+JDK="${JDK:-/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot}"
 JAVAC="$JDK/bin/javac"
 JAVA="$JDK/bin/java"
 

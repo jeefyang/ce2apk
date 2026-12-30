@@ -49,6 +49,9 @@ patcher/android/
 
 ## 2. 构建命令与实测回显
 
+> 仓库已带 Gradle wrapper（8.11.1）：任意平台直接 `cd patcher/android && ./gradlew assembleDebug`（需要 `JAVA_HOME` 指向 JDK 17+；本机 gradle.properties 已固定 JDK 21 路径）。
+> CI 也在跑同一命令：见根目录 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) —— push 到 main 出 artifact，推 tag `v*` 自动建 GitHub Release。
+
 ### 构建命令（Git Bash / MSYS2）
 
 ```bash
