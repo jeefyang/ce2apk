@@ -28,6 +28,7 @@ import android.widget.Toast;
 
 import com.ce2apk.Boot;
 import com.ce2apk.core.BytesPattern;
+import com.ce2apk.core.ChangelogData;
 import com.ce2apk.core.HexCodec;
 import com.ce2apk.core.Native;
 import com.ce2apk.core.ProbeResult;
@@ -571,7 +572,7 @@ public class Panel extends LinearLayout {
         header.setPadding(hPad, vPad, hPad, vPad);
 
         titleView = new TextView(context);
-        titleView.setText("CE2APK");
+        titleView.setText("CE2APK v" + ChangelogData.VERSION);
         titleView.setTextColor(UiStyle.ACCENT);
         titleView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -4900,11 +4901,14 @@ public class Panel extends LinearLayout {
         ScrollView scroll = new ScrollView(ctx);
         scroll.setBackground(UiStyle.roundedRect(ctx, UiStyle.BG_INPUT, UiStyle.BORDER_SUBTLE, 1f, 6f));
 
+        LinearLayout settingsRoot = new LinearLayout(ctx);
+        settingsRoot.setOrientation(VERTICAL);
+
         settingsColumnsHost = new LinearLayout(ctx);
         settingsColumnsHost.setOrientation(VERTICAL);
         int pad = UiStyle.dpInt(ctx, 8f);
         settingsColumnsHost.setPadding(pad, pad, pad, pad);
-        scroll.addView(settingsColumnsHost, new FrameLayout.LayoutParams(
+        settingsRoot.addView(settingsColumnsHost, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
@@ -5048,7 +5052,113 @@ public class Panel extends LinearLayout {
         dLp.topMargin = UiStyle.dpInt(ctx, 4f);
         settingsColRight.addView(settingDiagnostics, dLp);
 
+        // 版本记录（内置 ChangelogData：全部版本号 + 更新描述，从新到旧）
+        LayoutParams vhLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        vhLp.leftMargin = pad;
+        vhLp.rightMargin = pad;
+        vhLp.bottomMargin = UiStyle.dpInt(ctx, 8f);
+        settingsRoot.addView(buildVersionHistorySection(ctx), vhLp);
+
+        scroll.addView(settingsRoot, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
         return scroll;
+    }
+
+    /** 设置页底部：注入端内置版本记录（当前版本 + 全部版本号与更新描述，从新到旧）。 */
+    private View buildVersionHistorySection(Context ctx) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(VERTICAL);
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(ctx);
+        title.setText("版本记录");
+        title.setTextColor(UiStyle.TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        title.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        head.addView(title, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = new TextView(ctx);
+        badge.setText("v" + ChangelogData.VERSION + " · 当前");
+        badge.setTextColor(UiStyle.SUCCESS);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        badge.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        badge.setSingleLine(true);
+        badge.setPadding(UiStyle.dpInt(ctx, 6f), UiStyle.dpInt(ctx, 2f),
+                UiStyle.dpInt(ctx, 6f), UiStyle.dpInt(ctx, 2f));
+        badge.setBackground(UiStyle.roundedRect(ctx, UiStyle.SUCCESS_BG, UiStyle.SUCCESS, 1f, 8f));
+        head.addView(badge, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        LayoutParams headLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        headLp.bottomMargin = UiStyle.dpInt(ctx, 3f);
+        box.addView(head, headLp);
+
+        TextView sub = new TextView(ctx);
+        sub.setText("共 " + ChangelogData.COUNT + " 个版本 · 按版本号从新到旧排列");
+        sub.setTextColor(UiStyle.TEXT_MUTED);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        LayoutParams subLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        subLp.bottomMargin = UiStyle.dpInt(ctx, 5f);
+        box.addView(sub, subLp);
+
+        int cardPad = UiStyle.dpInt(ctx, 7f);
+        for (int i = 0; i < ChangelogData.COUNT; i++) {
+            boolean current = ChangelogData.VERSIONS[i].equals(ChangelogData.VERSION);
+
+            LinearLayout card = new LinearLayout(ctx);
+            card.setOrientation(VERTICAL);
+            card.setBackground(UiStyle.roundedRect(
+                    ctx, UiStyle.BG_INPUT,
+                    current ? UiStyle.ACCENT : UiStyle.BORDER_SUBTLE, 1f, 6f));
+            card.setPadding(cardPad, cardPad, cardPad, cardPad);
+
+            TextView verLine = new TextView(ctx);
+            String date = ChangelogData.DATES[i] == null ? "" : ChangelogData.DATES[i];
+            verLine.setText("v" + ChangelogData.VERSIONS[i] + (date.isEmpty() ? "" : "  ·  " + date));
+            verLine.setTextColor(current ? UiStyle.SUCCESS : UiStyle.ACCENT);
+            verLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            verLine.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            verLine.setSingleLine(true);
+            card.addView(verLine, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+            String relTitle = ChangelogData.TITLES[i];
+            if (relTitle != null && !relTitle.isEmpty()) {
+                TextView titleTv = new TextView(ctx);
+                titleTv.setText(relTitle);
+                titleTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                titleTv.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                LayoutParams tLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+                tLp.topMargin = UiStyle.dpInt(ctx, 3f);
+                card.addView(titleTv, tLp);
+            }
+
+            String[] notes = ChangelogData.NOTES[i];
+            if (notes != null) {
+                for (String note : notes) {
+                    if (note == null || note.isEmpty()) {
+                        continue;
+                    }
+                    TextView noteTv = new TextView(ctx);
+                    noteTv.setText("· " + note);
+                    noteTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                    noteTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                    noteTv.setLineSpacing(UiStyle.dp(ctx, 1.5f), 1f);
+                    LayoutParams nLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+                    nLp.topMargin = UiStyle.dpInt(ctx, 2f);
+                    card.addView(noteTv, nLp);
+                }
+            }
+
+            LayoutParams cLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            cLp.bottomMargin = UiStyle.dpInt(ctx, 5f);
+            box.addView(card, cLp);
+        }
+        return box;
     }
 
     private TextView addSettingRow(Context ctx, LinearLayout parent, String title, OnClickListener onClick) {

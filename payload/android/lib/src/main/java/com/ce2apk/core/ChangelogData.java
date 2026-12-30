@@ -1,0 +1,56 @@
+// 本文件由 tools/gen_changelog_java.py 根据仓库根目录 CHANGELOG.json 自动生成，请勿手改。
+package com.ce2apk.core;
+
+/**
+ * 注入端（悬浮面板）内置的版本记录：版本号、日期、标题与更新描述，按版本号从新到旧排列。
+ */
+public final class ChangelogData {
+    private ChangelogData() {}
+
+    /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
+    public static final String VERSION = "0.8.0";
+
+    /** 全部版本号，从新到旧。 */
+    public static final String[] VERSIONS = {
+            "0.8.0",
+            "0.7.0",
+            "0.6.0",
+    };
+
+    /** 每个版本的发布日期（YYYY-MM-DD）。 */
+    public static final String[] DATES = {
+            "2026-12-30",
+            "2026-12-30",
+            "2026-12-30",
+    };
+
+    /** 每个版本的标题。 */
+    public static final String[] TITLES = {
+            "在线更新、版本号产物名与注入端版本记录",
+            "版本追踪与更新日志",
+            "M6/M7 打包器 App 基线",
+    };
+
+    /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
+    public static final String[][] NOTES = {
+            {
+                    "Patcher App 新增「6. 在线更新」：自动查询 GitHub 最新 Release（含发布说明），发现新版本可一键从 GitHub 下载 APK 并调起系统安装器升级",
+                    "打包产物文件名带版本号：dist/CE2APK-Patcher-v0.8.0.apk、dist/CE2APK-Game-v0.8.0-arm64-test.apk；Patcher 打包输出名也带版本号（<原名>-patched-v0.8.0-<时间>.apk）",
+                    "注入端悬浮面板：标题显示 CE2APK v0.8.0，设置页新增「版本记录」卡片列出全部版本号与更新描述（由 tools/gen_changelog_java.py 从 CHANGELOG.json 生成 ChangelogData，从新到旧排序）",
+                    "新增 ChangelogDataTest 自测；CI 增加 ChangelogData 同步校验与 payload 自测；发版脚本同步构建 payload/测试小游戏/Patcher APK",
+            },
+            {
+                    "新增版本号追踪：每个版本的版本号、日期与更新描述统一记录在根目录 CHANGELOG.json，构建时自动写入 versionName / versionCode",
+                    "Patcher App 内新增「5. 版本记录」卡片，按版本号从新到旧列出所有版本号和更新描述，并标注当前版本",
+                    "标题栏显示当前版本号（v0.7.0）",
+            },
+            {
+                    "手机端打包器 App：选 APK → 体检 → 修改 Manifest → 注入 dex/so → 重写 ZIP → 对齐签名 → Shizuku 安装与四级自检",
+                    "体检卡片新增反校验指纹提示（TamperScan，仅提示、不自动 patch）",
+                    "横屏两栏布局、Edge-to-Edge 适配与 44dp 触控热区修复",
+            },
+    };
+
+    /** 版本记录条数。 */
+    public static final int COUNT = VERSIONS.length;
+}

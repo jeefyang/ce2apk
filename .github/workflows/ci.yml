@@ -71,6 +71,14 @@ jobs:
           bash patcher/core/test_tamper.sh
           bash patcher/core/test.sh
 
+      - name: 校验注入端 ChangelogData 与 CHANGELOG.json 同步
+        run: python3 tools/gen_changelog_java.py --check
+
+      - name: 运行 payload 自测
+        env:
+          JDK: ${{ env.JAVA_HOME }}
+        run: bash payload/java/test.sh
+
   build-apk:
     name: 构建 Patcher APK
     runs-on: ubuntu-latest
@@ -146,13 +154,17 @@ jobs:
           print(f"OK: assets/changelog.json 含 {len(data.get('releases', []))} 条版本记录，当前 v{data['version']}")
           PY
 
-      - name: 准备产物（镜像 dist/）
+      - name: 准备产物（镜像 dist/，文件名带版本号）
         run: |
           set -euo pipefail
+          VER="$(python3 -c 'import json;print(json.load(open("CHANGELOG.json",encoding="utf-8"))["version"])')"
+          echo "CHANGELOG version = $VER"
+          PATCHER="CE2APK-Patcher-v${VER}.apk"
+          GAME="CE2APK-Game-v${VER}-arm64-test.apk"
           mkdir -p stage
-          cp patcher/android/app/build/outputs/apk/debug/app-debug.apk stage/CE2APK-Patcher-debug.apk
-          cp dist/CE2APK-Game-arm64-test.apk stage/
-          (cd stage && sha256sum CE2APK-Patcher-debug.apk CE2APK-Game-arm64-test.apk | tee SHA256SUMS.txt)
+          cp patcher/android/app/build/outputs/apk/debug/app-debug.apk "stage/$PATCHER"
+          cp "dist/$GAME" "stage/$GAME"
+          (cd stage && sha256sum "$PATCHER" "$GAME" | tee SHA256SUMS.txt)
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
@@ -215,16 +227,16 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
+          ASSETS=(stage/*.apk stage/SHA256SUMS.txt)
+          ls -la "${ASSETS[@]}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG 已存在，更新说明与产物"
             gh release edit "$TAG" --title "CE2APK $TAG" --notes-file RELEASE_NOTES.md
-            gh release upload "$TAG" stage/CE2APK-Patcher-debug.apk stage/CE2APK-Game-arm64-test.apk stage/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             echo "新建 Release $TAG"
             gh release create "$TAG" \
-              stage/CE2APK-Patcher-debug.apk \
-              stage/CE2APK-Game-arm64-test.apk \
-              stage/SHA256SUMS.txt \
+              "${ASSETS[@]}" \
               --title "CE2APK $TAG" \
               --notes-file RELEASE_NOTES.md \
               --verify-tag

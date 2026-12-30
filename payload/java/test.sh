@@ -8,10 +8,11 @@
 #   RuleSetTest     （RuleSet 自测）
 #   CwCheatTest     （CwCheat 自测）
 #   StructLayoutTest（StructLayout 自测）
+#   ChangelogDataTest（注入端版本记录数据自测）
 # 用法：bash payload/java/test.sh
 set -uo pipefail
 
-JDK="/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"
+JDK="${JDK:-/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot}"
 JAVAC="$JDK/bin/javac"
 JAVA="$JDK/bin/java"
 
@@ -40,6 +41,7 @@ if ! "$JAVAC" -encoding UTF-8 -Xlint:all -d "$OUT" \
         "$SRC/com/ce2apk/core/RuleSet.java" \
         "$SRC/com/ce2apk/core/CwCheat.java" \
         "$SRC/com/ce2apk/core/StructLayout.java" \
+        "$SRC/com/ce2apk/core/ChangelogData.java" \
         "$TEST/ValueFormatTest.java" \
         "$TEST/HexCodecTest.java" \
         "$TEST/ProbeResultTest.java" \
@@ -47,13 +49,14 @@ if ! "$JAVAC" -encoding UTF-8 -Xlint:all -d "$OUT" \
         "$TEST/StepInferTest.java" \
         "$TEST/RuleSetTest.java" \
         "$TEST/CwCheatTest.java" \
-        "$TEST/StructLayoutTest.java"; then
+        "$TEST/StructLayoutTest.java" \
+        "$TEST/ChangelogDataTest.java"; then
     echo "编译失败" >&2
     rm -rf "$OUT"
     exit 2
 fi
 
-echo "== java (-Dfile.encoding=UTF-8) ValueFormatTest + HexCodecTest + ProbeResultTest + BytesPatternTest + StepInferTest + RuleSetTest + CwCheatTest + StructLayoutTest =="
+echo "== java (-Dfile.encoding=UTF-8) ValueFormatTest + HexCodecTest + ProbeResultTest + BytesPatternTest + StepInferTest + RuleSetTest + CwCheatTest + StructLayoutTest + ChangelogDataTest =="
 "$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.ValueFormatTest
 rc_vf=$?
 
@@ -78,11 +81,14 @@ rc_cc=$?
 "$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.StructLayoutTest
 rc_sl=$?
 
+"$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.ChangelogDataTest
+rc_cd=$?
+
 rm -rf "$OUT"
 
 if [ "$rc_vf" -ne 0 ] || [ "$rc_hc" -ne 0 ] || [ "$rc_pr" -ne 0 ] || [ "$rc_bp" -ne 0 ] || [ "$rc_si" -ne 0 ] \
-        || [ "$rc_rs" -ne 0 ] || [ "$rc_cc" -ne 0 ] || [ "$rc_sl" -ne 0 ]; then
-    echo "有测试失败（ValueFormat rc=$rc_vf, HexCodec rc=$rc_hc, ProbeResult rc=$rc_pr, BytesPattern rc=$rc_bp, StepInfer rc=$rc_si, RuleSet rc=$rc_rs, CwCheat rc=$rc_cc, StructLayout rc=$rc_sl）" >&2
+        || [ "$rc_rs" -ne 0 ] || [ "$rc_cc" -ne 0 ] || [ "$rc_sl" -ne 0 ] || [ "$rc_cd" -ne 0 ]; then
+    echo "有测试失败（ValueFormat rc=$rc_vf, HexCodec rc=$rc_hc, ProbeResult rc=$rc_pr, BytesPattern rc=$rc_bp, StepInfer rc=$rc_si, RuleSet rc=$rc_rs, CwCheat rc=$rc_cc, StructLayout rc=$rc_sl, ChangelogData rc=$rc_cd）" >&2
     exit 1
 fi
 exit 0

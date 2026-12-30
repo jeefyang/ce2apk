@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# CE2APK 一键发版脚本（v0.7.1 起生效）
+# CE2APK 一键发版脚本（v0.8.0 起：产物文件名带版本号 + 同步注入端版本记录）
 #
 # 干的事：
 #   1) 改根 CHANGELOG.json：version / versionCode+1 / 在 releases 顶部加一条（日期=今天）
-#   2) 跑 patcher/core/test_version.sh（校验 CHANGELOG 合法 + 按版本号倒序）
-#   3) 构建 Patcher App（gradle assembleDebug），versionName/versionCode 由 CHANGELOG.json 自动写入
-#   4) 同步 dist/CE2APK-Patcher-debug.apk 与 dist/SHA256SUMS.txt
-#   5) git commit + 打 tag vX.Y.Z —— 默认 push main 与 tag
+#   2) 重新生成注入端 ChangelogData.java，跑 VersionHistory / payload 自测
+#   3) 构建注入载荷 payload.dex 与测试小游戏 APK → dist/CE2APK-Game-v<VER>-arm64-test.apk
+#      （同时同步 payload.dex 到 Patcher App 的 assets/payload/）
+#   4) 构建 Patcher App（gradle assembleDebug）→ dist/CE2APK-Patcher-v<VER>.apk + SHA256SUMS.txt
+#   5) git commit + 打 tag vX.Y.Z —— 默认 push main 与 tag（CI 随后自动出 Release）
 #   任一步失败自动回滚 CHANGELOG.json，不留半截版本。
 #
 # 用法：
@@ -16,13 +17,13 @@
 #   --title TEXT    版本标题（必填）
 #   --note TEXT     更新描述，可多次传入
 #   --dry-run       只校验并打印将要写入的版本记录，不改文件、不构建
-#   --no-build      跳过 gradle 构建与 dist 同步（只改版本记录 + 提交打 tag）
+#   --no-build      跳过构建与 dist 同步（只改版本记录 + 提交打 tag）
 #   --no-push       只提交并打 tag，不推送
 #   -h, --help      帮助
 #
 # 示例：
-#   bash tools/release.sh 0.7.1 --title "修复版本卡片空状态" \
-#     --note "版本记录卡片加载失败时显示错误原因" --note "补充发版脚本 tools/release.sh"
+#   bash tools/release.sh 0.8.0 --title "在线更新与注入端版本记录" \
+#     --note "Patcher 支持检查 GitHub Release 并直接下载安装新版本"
 #
 # 可用环境变量覆盖：GRADLE（默认 /d/tools/gradle-8.11.1/bin/gradle）、
 #   JAVA_HOME（默认 D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot）、SDK（默认 /d/android_sdk）、PY（默认 python）
@@ -68,7 +69,7 @@ if [[ -z "$PY" ]]; then
 fi
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-    echo "版本号格式不对：$VERSION（应为 X.Y.Z，如 0.7.1）" >&2
+    echo "版本号格式不对：$VERSION（应为 X.Y.Z，如 0.8.0）" >&2
     exit 2
 fi
 if [[ -z "$TITLE" ]]; then
@@ -150,14 +151,32 @@ if [[ "$DRY_RUN" == "1" ]]; then
     exit 0
 fi
 
-echo "== [2/5] 运行 VersionHistory 自测"
+echo "== [2/5] 生成注入端 ChangelogData 并跑自测"
+PYTHONIOENCODING=utf-8 "$PY" "$ROOT/tools/gen_changelog_java.py"
+PYTHONIOENCODING=utf-8 "$PY" "$ROOT/tools/gen_changelog_java.py" --check
 bash "$ROOT/patcher/core/test_version.sh"
+bash "$ROOT/payload/java/test.sh" | tail -2
+
+PATCHER_OUT="dist/CE2APK-Patcher-v${VERSION}.apk"
+GAME_OUT="dist/CE2APK-Game-v${VERSION}-arm64-test.apk"
 
 if [[ "$NO_BUILD" == "1" ]]; then
     echo "== [3/5] 跳过构建（--no-build）"
     echo "== [4/5] 跳过 dist 同步（--no-build）"
 else
-    echo "== [3/5] 构建 Patcher App（versionName 取自 CHANGELOG.json）"
+    echo "== [3/5] 构建注入载荷 payload.dex 与测试小游戏 APK"
+    bash "$ROOT/tools/m0/build.sh" | tail -3
+    cp "$ROOT/tools/m0/build/payload.dex" "$ROOT/patcher/android/app/src/main/assets/payload/payload.dex"
+    mkdir -p "$ROOT/out"
+    bash "$ROOT/tools/m0/run.sh" "$ROOT/tools/m0/fixtures/game.apk" "$ROOT/$GAME_OUT" \
+        "$ROOT/payload/native/out/libscan-arm64-v8a.so" | tail -3
+    shopt -s nullglob
+    for f in "$ROOT"/dist/CE2APK-Game-*.apk; do
+        [[ "$f" == "$ROOT/$GAME_OUT" ]] || rm -f "$f"
+    done
+    shopt -u nullglob
+
+    echo "== [4/5] 构建 Patcher App 并同步 dist/"
     GRADLE_BIN="${GRADLE:-/d/tools/gradle-8.11.1/bin/gradle}"
     if [[ ! -x "$GRADLE_BIN" ]]; then
         echo "找不到 gradle：$GRADLE_BIN（用 GRADLE=... 指定）" >&2
@@ -180,9 +199,13 @@ else
         echo "构建产物不存在：$APK" >&2
         exit 1
     fi
-    echo "== [4/5] 同步 dist/"
-    cp "$APK" "$ROOT/dist/CE2APK-Patcher-debug.apk"
-    (cd "$ROOT/dist" && sha256sum CE2APK-Patcher-debug.apk CE2APK-Game-arm64-test.apk > SHA256SUMS.txt)
+    cp "$APK" "$ROOT/$PATCHER_OUT"
+    shopt -s nullglob
+    for f in "$ROOT"/dist/CE2APK-Patcher-*.apk; do
+        [[ "$f" == "$ROOT/$PATCHER_OUT" ]] || rm -f "$f"
+    done
+    shopt -u nullglob
+    (cd "$ROOT/dist" && sha256sum "$(basename "$PATCHER_OUT")" "$(basename "$GAME_OUT")" > SHA256SUMS.txt)
     cat "$ROOT/dist/SHA256SUMS.txt"
 fi
 
@@ -205,9 +228,6 @@ if [[ "$NO_PUSH" == "1" ]]; then
 else
     git push origin "$BRANCH"
     git push origin "v${VERSION}"
-    echo "已推送 $BRANCH 与 tag v${VERSION}"
-    echo "GitHub Actions 会自动构建并创建 Release："
-    echo "  https://github.com/jeefyang/ce2apk/actions/workflows/ci.yml"
-    echo "  https://github.com/jeefyang/ce2apk/releases/tag/v${VERSION}（构建完成后出现，约 2-3 分钟）"
+    echo "已推送 $BRANCH 与 tag v${VERSION}；GitHub Actions 会自动跑自测并创建 Release v${VERSION}"
 fi
 DONE=1

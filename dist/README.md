@@ -1,24 +1,24 @@
-# CE2APK 真机测试包（2026-12-30 构建）
+# CE2APK 真机测试包（v0.8.0）
 
 | 文件 | 是什么 | 大小 |
 |---|---|---|
-| `CE2APK-Patcher-debug.apk` | **手机端打包器**（选 APK → 体检 → 注入打包 → 安装/自检） | 459 KB |
-| `CE2APK-Game-arm64-test.apk` | 已注入的测试小游戏（`com.ce2apk.game`，arm64-v8a）——装上就能看浮球/面板 | 222 KB |
+| `CE2APK-Patcher-v0.8.0.apk` | **手机端打包器**（选 APK → 体检 → 注入打包 → 安装/自检；含在线更新与版本记录） | ~460 KB |
+| `CE2APK-Game-v0.8.0-arm64-test.apk` | 已注入的测试小游戏（`com.ce2apk.game`，arm64-v8a）——装上就能看浮球/面板（设置页带版本记录） | ~240 KB |
 
 > 两个 APK 都已签好（v2+v3）。Patcher 是 debug 签名，装之前手机要允许「未知来源」。
 
 ## 安装
 
 ```bash
-adb install -r CE2APK-Patcher-debug.apk
-adb install -r CE2APK-Game-arm64-test.apk
+adb install -r CE2APK-Patcher-v0.8.0.apk
+adb install -r CE2APK-Game-v0.8.0-arm64-test.apk
 ```
 
 也可以直接拷到手机点安装。
 
 ## 路线 A：直接看载荷（最快，1 分钟）
 
-1. 装 `CE2APK-Game-arm64-test.apk`，打开（界面显示「金币: N / 生命: 1000」，金币每 100ms +1，**点屏幕生命 −10**）
+1. 装 `CE2APK-Game-v0.8.0-arm64-test.apk`，打开（界面显示「金币: N / 生命: 1000」，金币每 100ms +1，**点屏幕生命 −10**）
 2. 屏幕右侧应该出现一个 **CE 圆球**（可拖、可吸边；半透明半缩进）
 3. 点球 → 打开面板（搜索 / 地址表 / 内存 / 设置 四页签）
 4. 试一下：输入 `1000` → 首次扫描 → 点两下屏幕（生命 1000→980）→ 输入 `980` → 再次扫描 → 命中 1
@@ -41,7 +41,8 @@ adb install -r CE2APK-Game-arm64-test.apk
 4. 「Shizuku 安装并自检」：
    - 手机装了 Shizuku 并且已授权 → 自动卸载/安装/拉起/拉 logcat
    - 没装 Shizuku → 右上角红标「未连接 Shizuku」，走降级（自己手动装输出 APK）
-5. 打开被注入的 App → 右侧看球
+5. 打开被注入的 App → 右侧看球（面板标题显示 `CE2APK v0.8.0`，设置页底部有全部版本记录）
+6. 打包器 App 底部「6. 在线更新」可检查 GitHub 最新 Release 并直接下载安装新版本
 
 ## 已知会「被拒绝」的情况（不是 bug）
 
@@ -65,6 +66,6 @@ adb logcat -d -s CE2APK:I AndroidRuntime:E > ce2apk-log.txt
 
 ## 构建信息
 
-- payload.dex 300372 B（含 Boot / core / ui 全部）
+- payload.dex 325208 B（含 Boot / core / ui 全部，内置 ChangelogData 版本记录）
 - libscan-arm64-v8a.so 65184 B · armeabi-v7a 65188 B · x86_64 61352 B
 - patcher APK sha256：见同目录 `SHA256SUMS.txt`

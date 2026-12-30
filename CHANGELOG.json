@@ -1,7 +1,18 @@
 {
-  "version": "0.7.0",
-  "versionCode": 2,
+  "version": "0.8.0",
+  "versionCode": 3,
   "releases": [
+    {
+      "version": "0.8.0",
+      "date": "2026-12-30",
+      "title": "在线更新、版本号产物名与注入端版本记录",
+      "notes": [
+        "Patcher App 新增「6. 在线更新」：自动查询 GitHub 最新 Release（含发布说明），发现新版本可一键从 GitHub 下载 APK 并调起系统安装器升级",
+        "打包产物文件名带版本号：dist/CE2APK-Patcher-v0.8.0.apk、dist/CE2APK-Game-v0.8.0-arm64-test.apk；Patcher 打包输出名也带版本号（<原名>-patched-v0.8.0-<时间>.apk）",
+        "注入端悬浮面板：标题显示 CE2APK v0.8.0，设置页新增「版本记录」卡片列出全部版本号与更新描述（由 tools/gen_changelog_java.py 从 CHANGELOG.json 生成 ChangelogData，从新到旧排序）",
+        "新增 ChangelogDataTest 自测；CI 增加 ChangelogData 同步校验与 payload 自测；发版脚本同步构建 payload/测试小游戏/Patcher APK"
+      ]
+    },
     {
       "version": "0.7.0",
       "date": "2026-12-30",

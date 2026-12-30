@@ -5,7 +5,7 @@
 > 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。
 > 目标场景：非联网的模拟器（GBA / PSP）与单机游戏（Unity / 原生 / Godot）。
 
-当前版本：**v0.7.0**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
+当前版本：**v0.8.0**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
 
 ## 仓库结构
 
@@ -19,7 +19,7 @@
 | `core/` | 扫描引擎语义基准（Java）与 C 移植 |
 | `prototype/` | 单文件 HTML 交互原型 |
 | `tools/m0/` | PC 侧打补丁工具与测试夹具 |
-| `dist/` | 可直接安装的测试包（`CE2APK-Patcher-debug.apk`、`CE2APK-Game-arm64-test.apk`） |
+| `dist/` | 可直接安装的测试包，文件名带版本号（`CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`） |
 
 ## 版本追踪
 
@@ -36,11 +36,14 @@
 ```
 
 - 构建打包器 App 时，Gradle 直接读取 `CHANGELOG.json` 写入 `versionName` / `versionCode`，并把文件同步到 APK 的 `assets/changelog.json`，无需改两处。
-- App 内「5. 版本记录（更新日志）」卡片会列出全部版本号与更新描述，按版本号从新到旧排序，并标出当前安装版本。
-- 发新版本用一键脚本（改版本记录 → 自测 → 构建 App → 同步 dist → commit + tag → push）：
+- Patcher App 内「5. 版本记录（更新日志）」卡片会列出全部版本号与更新描述，按版本号从新到旧排序，并标出当前安装版本。
+- 注入端（游戏内悬浮面板）：`python tools/gen_changelog_java.py` 把 `CHANGELOG.json` 生成 `com.ce2apk.core.ChangelogData`（`payload/java` 与 `payload/android` 各一份），面板标题显示 `CE2APK v<版本>`，设置页底部「版本记录」列出全部版本号与更新描述（从新到旧）。
+- App 内「6. 在线更新（GitHub Releases）」卡片：自动查询本仓库最新 Release，发现新版本可直接从 GitHub 下载 `CE2APK-Patcher-v<版本>.apk` 并调起系统安装器升级（走 GitHub public API，不需要 token）。
+- 产物文件名带版本号：`dist/CE2APK-Patcher-v<版本>.apk`、`dist/CE2APK-Game-v<版本>-arm64-test.apk`；App 打包输出也带版本号 `<原名>-patched-v<版本>-<时间>.apk`。
+- 发新版本用一键脚本（改版本记录 → 生成 ChangelogData → 自测 → 构建 payload / 游戏测试包 / Patcher App → 同步 dist → commit + tag → push）：
 
 ```bash
-bash tools/release.sh 0.7.1 --title "版本标题" --note "更新描述1" --note "更新描述2"
+bash tools/release.sh 0.8.0 --title "版本标题" --note "更新描述1" --note "更新描述2"
 # 选项：--dry-run 只校验不落盘；--no-build 跳过构建；--no-push 不推送
 ```
 
@@ -52,11 +55,15 @@ bash tools/release.sh 0.7.1 --title "版本标题" --note "更新描述1" --note
 # 打包器 App（需要 JDK 21 + Android SDK 35；Gradle 走仓库自带的 wrapper 8.11.1）
 cd patcher/android && ./gradlew assembleDebug
 
+# 生成注入端版本记录（改完 CHANGELOG.json 后）
+python tools/gen_changelog_java.py && python tools/gen_changelog_java.py --check
+
 # 主机自测
 bash patcher/core/test.sh
 bash patcher/core/test_errors.sh
 bash patcher/core/test_tamper.sh
 bash patcher/core/test_version.sh
+bash payload/java/test.sh
 ```
 
 ## 自动打包（GitHub Actions）
@@ -65,12 +72,12 @@ bash patcher/core/test_version.sh
 
 | 触发 | 做什么 |
 |---|---|
-| push 到 `main` | 跑 4 个主机自测 → `./gradlew assembleDebug` → 校验 APK 的 `versionName`/`versionCode` 与 `CHANGELOG.json` 一致、`assets/changelog.json` 存在 → 上传 artifact `ce2apk-apk`（APK + `SHA256SUMS.txt`） |
-| push tag `v*` | 同上构建，并自动创建 GitHub Release，附加 `CE2APK-Patcher-debug.apk`、`CE2APK-Game-arm64-test.apk`、`SHA256SUMS.txt`；Release 说明由 `tools/ci/release_notes.py` 从 `CHANGELOG.json` 对应版本条目生成 |
+| push 到 `main` | 跑 4 个主机自测 + payload 自测 + 校验 `ChangelogData.java` 与 `CHANGELOG.json` 同步 → `./gradlew assembleDebug` → 校验 APK 的 `versionName`/`versionCode` 与 `CHANGELOG.json` 一致、`assets/changelog.json` 存在 → 上传 artifact `ce2apk-apk`（带版本号的 APK + `SHA256SUMS.txt`） |
+| push tag `v*` | 同上构建，并自动创建 GitHub Release，附加 `CE2APK-Patcher-v<版本>.apk`、`CE2APK-Game-v<版本>-arm64-test.apk`、`SHA256SUMS.txt`；Release 说明由 `tools/ci/release_notes.py` 从 `CHANGELOG.json` 对应版本条目生成 |
 | pull_request | 只跑自测 + 构建，不发布 |
 | 手动 Actions → CI → Run workflow | 填 `release_tag`（如 `v0.7.0`）可对已有 tag 补发/重发 Release；留空则只构建 |
 
-发版流程不变：本地 `bash tools/release.sh 0.7.1 --title "…" --note "…"` 推 tag 之后，GitHub 自动出包并挂到 Releases。
+发版流程不变：本地 `bash tools/release.sh 0.8.0 --title "…" --note "…"` 推 tag 之后，GitHub 自动出包并挂到 Releases；App 内点「检查更新」即可下载安装。
 
 - 下载构建产物：仓库 Actions 页 → 对应 run → Artifacts `ce2apk-apk`，或 Releases 页直接下。
 - JDK 用 Temurin 21；Android SDK 由 `android-actions/setup-android` 安装 `platforms;android-35` 与 `build-tools;35.0.1`。

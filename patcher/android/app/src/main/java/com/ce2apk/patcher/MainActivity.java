@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
@@ -24,10 +25,12 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.ce2apk.patcher.app.ApkProvider;
 import com.ce2apk.patcher.app.ErrorBridge;
 import com.ce2apk.patcher.app.PatcherUiTheme;
 import com.ce2apk.patcher.app.PayloadAssets;
 import com.ce2apk.patcher.app.ShizukuInstaller;
+import com.ce2apk.patcher.app.UpdateChecker;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -123,6 +126,17 @@ public class MainActivity extends Activity {
     private TextView tvVersionSummary;
     private LinearLayout versionListBox;
 
+    // Card 6: online update (GitHub Releases)
+    private TextView tvUpdateBadge;
+    private TextView tvUpdateStatus;
+    private TextView tvUpdateNotes;
+    private ProgressBar updateProgressBar;
+    private TextView btnCheckUpdate;
+    private TextView btnDownloadUpdate;
+    private volatile boolean updateBusy = false;
+    private volatile UpdateChecker.ReleaseInfo pendingUpdate;
+    private volatile File downloadedUpdateApk;
+
     private final Shizuku.OnBinderReceivedListener binderReceivedListener =
             () -> runUiSafe(this::refreshShizukuStatus);
     private final Shizuku.OnBinderDeadListener binderDeadListener =
@@ -161,6 +175,7 @@ public class MainActivity extends Activity {
         refreshShizukuStatus();
         loadPayloadAsync(null);
         loadVersionHistoryAsync();
+        checkUpdateAsync(false);
         handleLaunchIntent(getIntent());
     }
 
@@ -225,6 +240,7 @@ public class MainActivity extends Activity {
         content.addView(buildPatchCard());
         content.addView(buildShizukuAndSelfCheckCard());
         content.addView(buildVersionCard());
+        content.addView(buildUpdateCard());
 
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
@@ -817,6 +833,299 @@ public class MainActivity extends Activity {
         appendConsole("[版本] 读取失败：" + (t == null ? "" : t));
     }
 
+    private View buildUpdateCard() {
+        LinearLayout card = PatcherUiTheme.makeCard(this);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(
+                PatcherUiTheme.makeSectionTitle(this, "6. 在线更新（GitHub Releases）"),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        );
+        tvUpdateBadge = PatcherUiTheme.makeBadge(
+                this,
+                "未检查",
+                PatcherUiTheme.TEXT_SECONDARY,
+                PatcherUiTheme.BG_SURFACE,
+                PatcherUiTheme.BORDER_SUBTLE
+        );
+        top.addView(tvUpdateBadge);
+        card.addView(top);
+
+        tvUpdateStatus = PatcherUiTheme.makeLabel(this,
+                "当前 v" + currentVersionName() + " · 自动检查 GitHub 最新 Release",
+                PatcherUiTheme.TEXT_SECONDARY, 12f);
+        tvUpdateStatus.setPadding(0, PatcherUiTheme.dpInt(this, 6), 0, 0);
+        card.addView(tvUpdateStatus);
+
+        updateProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updateProgressBar.setMax(100);
+        updateProgressBar.setProgress(0);
+        updateProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                PatcherUiTheme.dpInt(this, 8)
+        );
+        pbLp.topMargin = PatcherUiTheme.dpInt(this, 8);
+        card.addView(updateProgressBar, pbLp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        rowLp.topMargin = PatcherUiTheme.dpInt(this, 10);
+
+        btnCheckUpdate = PatcherUiTheme.makeButton(
+                this,
+                "检查更新",
+                PatcherUiTheme.BG_SURFACE,
+                PatcherUiTheme.BG_SURFACE_PRESSED,
+                PatcherUiTheme.BORDER_SUBTLE,
+                PatcherUiTheme.TEXT_PRIMARY,
+                13.5f
+        );
+        btnCheckUpdate.setOnClickListener(v -> checkUpdateAsync(true));
+
+        btnDownloadUpdate = PatcherUiTheme.makeButton(
+                this,
+                "下载并安装",
+                PatcherUiTheme.ACCENT_BG,
+                PatcherUiTheme.ACCENT_PRESSED,
+                PatcherUiTheme.ACCENT,
+                PatcherUiTheme.TEXT_PRIMARY,
+                13.5f
+        );
+        btnDownloadUpdate.setVisibility(View.GONE);
+        btnDownloadUpdate.setOnClickListener(v -> downloadAndInstallUpdate());
+
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        leftLp.rightMargin = PatcherUiTheme.dpInt(this, 8);
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f);
+        btnRow.addView(btnCheckUpdate, leftLp);
+        btnRow.addView(btnDownloadUpdate, rightLp);
+        card.addView(btnRow, rowLp);
+
+        tvUpdateNotes = PatcherUiTheme.makeLabel(this, "", PatcherUiTheme.TEXT_SECONDARY, 12f);
+        tvUpdateNotes.setLineSpacing(PatcherUiTheme.dp(this, 2f), 1f);
+        tvUpdateNotes.setBackground(PatcherUiTheme.roundedRect(
+                this, PatcherUiTheme.BG_CODE, PatcherUiTheme.BORDER_SUBTLE, 1f, 8f));
+        int np = PatcherUiTheme.dpInt(this, 10);
+        tvUpdateNotes.setPadding(np, np, np, np);
+        tvUpdateNotes.setVisibility(View.GONE);
+        LinearLayout.LayoutParams notesLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        notesLp.topMargin = PatcherUiTheme.dpInt(this, 10);
+        card.addView(tvUpdateNotes, notesLp);
+
+        return card;
+    }
+
+    /** 检查 GitHub 最新 Release（manual=true 为手动点按钮，false 为启动自动检查）。 */
+    private void checkUpdateAsync(boolean manual) {
+        if (updateBusy) return;
+        updateBusy = true;
+        PatcherUiTheme.styleBadge(this, tvUpdateBadge, "检查中…",
+                PatcherUiTheme.ACCENT, PatcherUiTheme.ACCENT_BG, PatcherUiTheme.ACCENT);
+        tvUpdateStatus.setTextColor(PatcherUiTheme.TEXT_SECONDARY);
+        tvUpdateStatus.setText("正在查询 GitHub 最新 Release…");
+        btnCheckUpdate.setEnabled(false);
+        btnDownloadUpdate.setEnabled(false);
+        if (manual) {
+            appendConsole("[更新] 检查 GitHub 最新 Release…");
+        }
+        boolean submitted = submitWorker(() -> {
+            try {
+                final String current = currentVersionName();
+                final UpdateChecker.ReleaseInfo info = UpdateChecker.fetchLatest(current);
+                pendingUpdate = info;
+                runUiSafe(() -> renderUpdateInfo(info, current));
+            } catch (Throwable t) {
+                runUiSafe(() -> renderUpdateError(t));
+            } finally {
+                runUiSafe(() -> {
+                    updateBusy = false;
+                    btnCheckUpdate.setEnabled(true);
+                    btnDownloadUpdate.setEnabled(true);
+                });
+            }
+        }, "检查更新");
+        if (!submitted) {
+            updateBusy = false;
+            btnCheckUpdate.setEnabled(true);
+            btnDownloadUpdate.setEnabled(true);
+            renderUpdateError(new IllegalStateException("后台任务已关闭"));
+        }
+    }
+
+    private void renderUpdateInfo(UpdateChecker.ReleaseInfo info, String current) {
+        if (info == null) {
+            renderUpdateError(new IllegalStateException("空响应"));
+            return;
+        }
+        if (info.updateAvailable) {
+            PatcherUiTheme.styleBadge(this, tvUpdateBadge, "有新版本",
+                    PatcherUiTheme.WARN, PatcherUiTheme.WARN_BG, PatcherUiTheme.WARN);
+            String line = "发现新版本 v" + info.version + "（当前 v" + current + "）";
+            if (!TextUtils.isEmpty(info.title)) {
+                line = line + "\n" + info.title;
+            }
+            if (info.apkUrl.isEmpty()) {
+                line = line + "\n该 Release 没有 Patcher APK 资产，可到 Release 页面手动下载";
+                btnDownloadUpdate.setVisibility(View.GONE);
+            } else {
+                String sizeText = info.apkSize > 0 ? "（" + formatSize(info.apkSize) + "）" : "";
+                btnDownloadUpdate.setText("下载并安装 v" + info.version + sizeText);
+                btnDownloadUpdate.setVisibility(View.VISIBLE);
+            }
+            tvUpdateStatus.setTextColor(PatcherUiTheme.TEXT_PRIMARY);
+            tvUpdateStatus.setText(line);
+
+            if (!TextUtils.isEmpty(info.notes)) {
+                String notes = info.notes.trim();
+                if (notes.length() > 1200) {
+                    notes = notes.substring(0, 1200) + "\n…（完整说明见 GitHub Release 页面）";
+                }
+                tvUpdateNotes.setText(notes);
+                tvUpdateNotes.setVisibility(View.VISIBLE);
+            } else {
+                tvUpdateNotes.setVisibility(View.GONE);
+            }
+            appendConsole("[更新] 发现新版本 v" + info.version + "（当前 v" + current + "）"
+                    + (info.apkName.isEmpty() ? "" : "，资产 " + info.apkName));
+        } else {
+            PatcherUiTheme.styleBadge(this, tvUpdateBadge, "已是最新",
+                    PatcherUiTheme.SUCCESS, PatcherUiTheme.SUCCESS_BG, PatcherUiTheme.SUCCESS);
+            tvUpdateStatus.setTextColor(PatcherUiTheme.TEXT_SECONDARY);
+            tvUpdateStatus.setText("已是最新版本 v" + current + "（GitHub 最新 v" + info.version + "）");
+            tvUpdateNotes.setVisibility(View.GONE);
+            btnDownloadUpdate.setVisibility(View.GONE);
+            appendConsole("[更新] 已是最新版本 v" + current);
+        }
+    }
+
+    private void renderUpdateError(Throwable t) {
+        PatcherUiTheme.styleBadge(this, tvUpdateBadge, "检查失败",
+                PatcherUiTheme.DANGER, PatcherUiTheme.DANGER_BG, PatcherUiTheme.DANGER);
+        tvUpdateStatus.setTextColor(PatcherUiTheme.DANGER);
+        tvUpdateStatus.setText("检查更新失败：" + (t == null ? "未知错误" : t.getMessage())
+                + "\n可点「检查更新」重试");
+        tvUpdateNotes.setVisibility(View.GONE);
+        btnDownloadUpdate.setVisibility(View.GONE);
+        appendConsole("[更新] 检查失败：" + (t == null ? "" : t));
+    }
+
+    /** 从 GitHub Release 直接下载 APK，下完调起系统安装器安装。 */
+    private void downloadAndInstallUpdate() {
+        if (updateBusy) return;
+        final UpdateChecker.ReleaseInfo info = pendingUpdate;
+        if (info == null || info.apkUrl.isEmpty()) {
+            tvUpdateStatus.setTextColor(PatcherUiTheme.DANGER);
+            tvUpdateStatus.setText("没有可下载的更新包，请先检查更新");
+            return;
+        }
+        updateBusy = true;
+        btnCheckUpdate.setEnabled(false);
+        btnDownloadUpdate.setEnabled(false);
+        btnDownloadUpdate.setText("下载中…");
+        updateProgressBar.setProgress(0);
+        updateProgressBar.setVisibility(View.VISIBLE);
+        tvUpdateStatus.setTextColor(PatcherUiTheme.TEXT_SECONDARY);
+        tvUpdateStatus.setText("正在从 GitHub 下载 " + info.apkName + "…");
+        appendConsole("[更新] 下载 " + info.apkUrl);
+
+        String safeName = info.apkName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!safeName.toLowerCase(Locale.US).endsWith(".apk")) {
+            safeName = "CE2APK-Patcher-v" + info.version + ".apk";
+        }
+        final File destDir = ApkProvider.updatesDir(this);
+        final File destFile = new File(destDir, safeName);
+
+        boolean submitted = submitWorker(() -> {
+            try {
+                UpdateChecker.downloadApk(info, destFile, (read, total) -> {
+                    final int pct = total > 0 ? (int) Math.min(100L, (read * 100L) / total) : -1;
+                    runUiSafe(() -> {
+                        if (pct >= 0) {
+                            updateProgressBar.setProgress(pct);
+                            tvUpdateStatus.setText("正在下载 " + info.apkName + "… " + pct + "%（"
+                                    + formatSize(read) + " / " + formatSize(total) + "）");
+                        } else {
+                            tvUpdateStatus.setText("正在下载 " + info.apkName + "… " + formatSize(read));
+                        }
+                    });
+                });
+                downloadedUpdateApk = destFile;
+                runUiSafe(() -> {
+                    updateProgressBar.setProgress(100);
+                    tvUpdateStatus.setTextColor(PatcherUiTheme.SUCCESS);
+                    tvUpdateStatus.setText("下载完成（" + formatSize(destFile.length()) + "）："
+                            + destFile.getName() + "\n" + destFile.getAbsolutePath());
+                    appendConsole("[更新] 下载完成：" + destFile.getAbsolutePath());
+                    installDownloadedApk(destFile);
+                });
+            } catch (Throwable t) {
+                runUiSafe(() -> {
+                    updateProgressBar.setVisibility(View.GONE);
+                    tvUpdateStatus.setTextColor(PatcherUiTheme.DANGER);
+                    tvUpdateStatus.setText("下载失败：" + t.getMessage() + "\n可点「下载并安装」重试");
+                    appendConsole("[更新] 下载失败：" + t);
+                });
+            } finally {
+                runUiSafe(() -> {
+                    updateBusy = false;
+                    btnCheckUpdate.setEnabled(true);
+                    btnDownloadUpdate.setEnabled(true);
+                    btnDownloadUpdate.setText("下载并安装 v" + info.version);
+                });
+            }
+        }, "下载更新");
+        if (!submitted) {
+            updateBusy = false;
+            btnCheckUpdate.setEnabled(true);
+            btnDownloadUpdate.setEnabled(true);
+            tvUpdateStatus.setText("后台任务已关闭，无法下载更新");
+        }
+    }
+
+    /** 调起系统安装器安装已下载的 APK（content:// URI，经 ApkProvider 只读暴露）。 */
+    private void installDownloadedApk(File apk) {
+        if (apk == null || !apk.isFile()) {
+            tvUpdateStatus.setTextColor(PatcherUiTheme.DANGER);
+            tvUpdateStatus.setText("安装失败：更新包不存在");
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && !getPackageManager().canRequestPackageInstalls()) {
+                tvUpdateStatus.setTextColor(PatcherUiTheme.WARN);
+                tvUpdateStatus.setText("需要允许「安装未知应用」：已打开系统设置，允许后回来再点「下载并安装」即可直接安装\n安装包位置："
+                        + apk.getAbsolutePath());
+                appendConsole("[更新] 未授权安装未知应用，跳转系统设置");
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(settings);
+                return;
+            }
+            Uri uri = ApkProvider.uriFor(this, apk);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            tvUpdateStatus.setTextColor(PatcherUiTheme.SUCCESS);
+            tvUpdateStatus.setText("已调起系统安装器，请点「安装 / 更新」完成升级\n安装包：" + apk.getAbsolutePath());
+            appendConsole("[更新] 已调起系统安装器：" + uri);
+        } catch (Throwable t) {
+            tvUpdateStatus.setTextColor(PatcherUiTheme.DANGER);
+            tvUpdateStatus.setText("无法调起安装器：" + t.getMessage() + "\n请手动安装：" + apk.getAbsolutePath());
+            appendConsole("[更新] 调起安装器失败：" + t);
+        }
+    }
+
     private void openApkPicker() {
         if (busy) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1216,7 +1525,7 @@ public class MainActivity extends Activity {
                 String baseName = pickedName != null ? pickedName.replaceAll("(?i)\\.apk$", "") : "patched";
                 baseName = baseName.replaceAll("[^a-zA-Z0-9._-]", "_");
                 String stamp = new SimpleDateFormat("HHmmss", Locale.US).format(new Date());
-                File outFile = new File(outDir, baseName + "-patched-" + stamp + ".apk");
+                File outFile = new File(outDir, baseName + "-patched-v" + currentVersionName() + "-" + stamp + ".apk");
 
                 appendConsole("[打包] 开始 Patcher.patch -> " + outFile.getAbsolutePath());
 
