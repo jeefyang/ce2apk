@@ -79,7 +79,7 @@
   .btn.primary{background:linear-gradient(180deg,#2d6fd6,#1f56ae);border-color:#3b7de0}
   .btn.primary:disabled{opacity:.45;cursor:not-allowed}
   .btn.ghost{background:transparent}
-  .btn.small{width:auto;padding:9px 12px;font-size:12.5px;border-radius:8px;font-weight:500}
+  .btn.small{width:auto;padding:9px 12px;min-height:36px;font-size:12.5px;border-radius:8px;font-weight:500}
   .badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600}
   .badge.ok{background:rgba(61,220,151,.14);color:var(--ok)}
   .badge.bad{background:rgba(255,107,107,.14);color:var(--bad)}
@@ -156,7 +156,7 @@
     cursor:pointer;font-size:15px;line-height:1}
   .iconbtn:hover{border-color:var(--line);color:var(--txt)}
   .tabs{display:flex;border-bottom:1px solid var(--line);background:#111823}
-  .tabs button{flex:1;background:transparent;border:none;color:var(--dim);padding:11px 0;font-size:12.5px;cursor:pointer;
+  .tabs button{flex:1;background:transparent;border:none;color:var(--dim);padding:10px 0;min-height:42px;font-size:12.5px;cursor:pointer;
     border-bottom:2px solid transparent;font-weight:600}
   .tabs button.on{color:var(--txt);border-bottom-color:var(--accent)}
   .tabs .cnt{display:inline-block;min-width:16px;padding:0 4px;border-radius:99px;background:#24344a;font-size:11px;color:#b9c9de}
@@ -173,7 +173,7 @@
   .kp-inline .head #kpVal{order:3}
   .kp-inline .head .iconbtn{flex:0 0 auto;margin-left:auto;order:2}
   .kp-inline .keys{gap:5px}
-  .kp-inline .keys button{padding:9px 0;font-size:13.5px}
+  .kp-inline .keys button{padding:9px 0;min-height:36px;font-size:13.5px}
   .row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
   select,input[type=text]{background:#0d131d;border:1px solid var(--line);color:var(--txt);border-radius:9px;
     padding:9px 8px;font-size:12.5px;font-family:var(--mono);outline:none;min-width:0;min-height:38px}
@@ -203,7 +203,7 @@
   .frozen .val{color:var(--warn)}
   .hexline{font-family:var(--mono);font-size:12px;display:flex;gap:6px;padding:1px 0;white-space:nowrap}
   .hexline .had{color:#6f8bb0}
-  .hexline .hb{color:#c7d6ea;display:inline-block;min-width:34px;text-align:center;padding:8px 0;margin-right:3px}
+  .hexline .hb{color:#c7d6ea;display:inline-block;min-width:34px;min-height:32px;line-height:16px;text-align:center;padding:8px 0;margin-right:3px}
   .hexline .hb.hot{color:#ffb454;font-weight:700}
   .hexline .ha{color:#6b7f99}
   .hexhint{font-size:11px;color:var(--dim);margin:6px 0}
