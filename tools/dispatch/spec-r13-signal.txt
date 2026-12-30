@@ -1,0 +1,31 @@
+仓库 D:/my/ce2apk。任务：docs/03「并发铁律 4」的**原生信号兜底** —— sigaltstack + 链回 ART 原 handler。
+
+只允许改：payload/native/**、core/c/**。不要碰 payload/java/**（Native.java 已加签名 `boolean sigGuard()`，你实现它）、
+payload/android/**、patcher/**、tools/**、docs/**。
+
+背景：docs/03「并发铁律」第 4 条要求：
+  「SIGSEGV 处理必须链回 ART 既有 handler，并使用 sigaltstack」
+上一轮审查也提过：我们有的路径（mincore+memcpy 降级、或任何直接解引用）如果踩到已 unmap 的页会 SIGSEGV 崩宿主。
+
+要做：
+1) 安装信号兜底（懒加载一次，线程安全）：
+   - sigaltstack：静态数组当备用栈（≥ 64KB，用 mmap 或静态 buffer；注意栈上不能太大）
+   - sigaction 装 SIGSEGV / SIGBUS：SA_SIGINFO | SA_ONSTACK | SA_NODEFER（或 SA_RESTART 视情况）
+   - **保存原来的 handler**（oldact）
+2) 用法：加一个「受保护的内存读取」原语（例如 ce2_guarded_read(dst, src, len)）：
+   - 进入前 sigsetjmp(buf, 1) 存点；handler 判断「现在是否在受保护区内 + fault 地址在这个区间内」→
+     siglongjmp 回存点并返回失败；
+   - 不在保护区内 / fault 地址不在区间内 → **链回原 handler**（如果 oldact 是 SIG_DFL：恢复 SIG_DFL 后 re-raise；
+     是 SIG_IGN：直接 return；是函数指针：调它（按 sa_flags 尺度））
+   - 把这一路接到所有「可能直接解引用不可信地址」的地方（mincore 降级路径的 memcpy 等）
+3) 实现 `Java_com_ce2apk_core_Native_sigGuard`：返回 true 如果 handler 已装好。
+4) **不要覆盖 ART 的 handler**：只保存并链回，绝不替换成「永不返回」的行为；handler 里不要 malloc/printf/进 JVM（只做信号安全操作）。
+5) 测试（设备验证必须真跑）：
+   - 冒烟：调一次 Native.sigGuard() → 打印 [boot] m9_sigguard=<true/false>
+   - 手动触发一次受保护读的失败（比如读一个 unmap 的地址，走 guarded_read）→ 应该返回失败而不是崩
+     → 打印 [boot] m9_guard_fault=<ok>
+   - 三种场景都要考虑：null 页（0x0）、不可读页（比如 mmap PROT_NONE 的页）、正常页
+6) 验收：三 ABI build OK；core/c 64/0 不回归；模拟器 verify PASS；README 记录（含局限：信号 handler 不能完全消除
+   TOCTOU；只对受保护读有效；SIGKILL/stack overflow 不管）。
+
+最后汇报：改了什么、回显、限制。

@@ -1,0 +1,51 @@
+仓库 D:/my/ce2apk。任务：实现 ProbeResult（探针结论解析/描述/建议动作）+ 主机自测。
+
+只允许改：
+  payload/java/src/com/ce2apk/core/ProbeResult.java
+  payload/java/test/**（新增测试文件，别动 ValueFormatTest.java / HexCodecTest.java）
+  payload/java/test.sh（可以改，让它跑三个测试；原来两个的跑法不要破坏）
+
+先读：
+  payload/java/src/com/ce2apk/core/ProbeResult.java   ← 桩，字段与签名别改（可以加方法）
+  payload/java/src/com/ce2apk/core/Native.java        ← probeResult() 的格式说明
+  payload/java/test.sh
+
+规则：
+1) parse(String text) → ProbeResult | null
+   - 输入是 "verdict=...;periodMs=..;changes=..;samples=..;orig=..;sentinel=..;elapsedMs=..;restore=ok|fail"
+   - 键的顺序不保证；允许前后空白；允许缺少可选键（periodMs/changes/samples/elapsedMs 缺省 0）
+   - verdict 不在已知枚举里 → null；verdict 缺失 → null
+   - 数值不是整数 → null；restore 不是 ok/fail → 当 fail
+   - null / 空串 / 没有任何 '=' 的串 → null
+   - orig/sentinel 是 long（可能为负、可能是很大的无符号位模式，按 Long.parseLong 解；解析失败 → null）
+   - restoreOk = "ok".equals(restore)
+2) describe() 中文：
+   STABLE           → "稳定：观测窗口内没有被改写"
+   REFILL_PER_FRAME → "每帧重算：不到 20ms 就被改回原值"（含 elapse 信息可自加）
+   REFILL_PERIODIC  → "周期性恢复：约 N ms"（N=periodMs；periodMs<=0 就写"周期性恢复"）
+   REFILL_OTHER     → "被改成无关值"
+   INSUFFICIENT     → "证据不足（采样太少）"
+   RESTORE_FAILED   → "原值没能写回去（请手动改回）"
+   未知 verdict → "未知结论：<verdict>"
+3) suggestedAction() → 字符串 id：
+   STABLE → "none"
+   REFILL_PER_FRAME / REFILL_PERIODIC → "freeze"
+   REFILL_OTHER → "search_restored"
+   INSUFFICIENT → "none"
+   RESTORE_FAILED → "remove"
+   其它 → "none"
+
+自测（新建 payload/java/test/ProbeResultTest.java，失败 exit 1，最后打印
+`ProbeResult 自测：N 通过 / 0 失败`，N >= 40）：
+  - 六种 verdict 的 parse + describe + suggestedAction 全覆盖
+  - 键乱序、多空格、缺可选键、restore 缺失当 fail
+  - 非法：null / "" / 无 '=' / verdict 未知 / 数值非整数 → null
+  - long 边界（-1、Long.MAX_VALUE、Long.MIN_VALUE）
+
+跑法：bash payload/java/test.sh → 三个测试都跑，最后三行：
+  ValueFormat 自测：480 通过 / 0 失败
+  HexCodec 自测：139 通过 / 0 失败
+  ProbeResult 自测：N 通过 / 0 失败
+
+完成判定：test.sh 三个都过。
+最后一段话汇报：规则细节、实测回显。

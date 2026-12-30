@@ -1,0 +1,34 @@
+仓库 D:/my/ce2apk。任务：按第二轮 native 审查（codex `ctx_936e2eab00b3`，0 P0 / 4 P1 / 5 P2）修复。
+
+只允许改：payload/native/**、core/c/**。不要碰 payload/java/**（Native.java 由别人改，但你**要**实现新增的
+`Java_com_ce2apk_core_Native_freezeLong`，签名见下）▼ 以及 payload/android/**、patcher/**、tools/**、docs/**。
+
+要修（对应审查条目）：
+【P1-a】降级可崩溃：mem_io.c 里 EPERM/ENOSYS 会把读和写「一起」退回 mincore+memcpy → 权限变化/文件截断可 SIGSEGV/SIGBUS
+  → 按方向分别降级：读不可用只禁读，写不可用只禁写；都不可用时相关操作报错返回；打日志说明。
+【P1-b】探针覆盖宿主更新：probe.c 的「先 sample 再 scan_probe_write」在 maps 重新解析期间宿主写入会被覆盖
+  → 初次写哨兵和恢复都做「条件写」：写前紧挨着读一次，只有当前值仍是我们预期的值才写（缩小窗口）；
+     做不到原子就如实记录并在 verdict/README 说明残留竞态。
+【P1-c】写失败仍可能改值：mem_io.c 里 n == len 才算成功，短写丢已写长度；probe.c 在部分写时也照样判 REFILL_OTHER；
+  → 区分「未写(0)/部分写/全写但验证失败」三种结果；未写→跳过恢复；部分写→明确报告（verdict 记 REFILL_OTHER 或单独字段），
+     并限制探针不跨页（只对不超过单页的写做探针？或者把跨页写失败直接判 INSUFFICIENT）。
+【P1-d】冻结静默失效：maps 只取 4096 条，n<cap 截断后仍缓存使用 → 标记 truncated，条目超过 4096 时动态扩容
+  或者每轮对未覆盖地址实时查；别让高地址的冻结在第二轮开始就永远失败。
+【P2】差值误判（core/c：double 与 long 两条路径溢出检查不一致）
+【P2】double 边界（(double)INT64_MAX = 2^63 → EXACT 误命中；统一按 [-2^63, 2^63) 校验）
+【P2】读失败静默丢候选（scan_session：整批跳过/尾部重叠不可读也丢前面有效页 → 按页重试 + 标记结果不完整）
+【P2】bench 不能代表 JNI（补一个端到端测量的数字或说明；bench_next 32 位索引溢出改 uint64_t 乘法）
+
+(+) 另外新增一个 JNI 方法（别人会在 Native.java 里声明，你只管实现；签名已定）：
+   public static native int freezeLong(long addr, int type, long value);
+   → Java_com_ce2apk_core_Native_freezeLong：与 freeze 一样，但 value 用 long（i64 精确，不经 double）。
+     内部冻结表要存 long 值（float 类型仍按 type 解析成位模式）。
+
+验收：
+  - bash payload/native/build.sh 三 ABI OK
+  - bash core/c/build_host.sh 64/0（更多也行）
+  - 模拟器：bash tools/m0/build.sh && bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so && bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello → PASS
+    （如果 payload/java 正被别的 worker 改导致编译失败，只做 build + core/c 测试并在汇报里说清楚）
+  - README 记录：改了什么 / 残留竞态 / 新 JNI 方法
+
+最后汇报：修了哪几条（对应编号）、回显、遗留。

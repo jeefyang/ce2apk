@@ -1,0 +1,60 @@
+仓库 D:/my/ce2apk。任务：M2 的 UI —— 修面板顶部被裁 + 地址表页 + hex 视图 + 冻结接线。
+
+只允许改 payload/android/**。不要动 payload/java/**、payload/native/**、core/**、tools/**、docs/**。
+
+先读：
+  payload/java/src/com/ce2apk/core/Native.java   ← 新增的 M2 方法（freeze/unfreeze/unfreezeAll/frozenCount/
+                                                    readBytes/writeBytes/isMapped）
+  payload/java/src/com/ce2apk/core/HexCodec.java ← formatAddr/hexByte/toHex/parseHex/ascii（**实现由别人写**，
+                                                    你只能调用；它在 payload/java 是桩；请把它原样再拷一份进
+                                                    payload/android/lib/src/main/java/com/ce2apk/core/，
+                                                    同时把 Native.java 的最新版也重新拷一遍）
+  payload/android/lib/src/main/java/com/ce2apk/ui/Panel.java（2495 行，搜索页已接 Native）
+  docs/03-Payload-载荷.md 的 hex 视图 / 地址表 / 冻结 段落
+  prototype/index.html 的 hex 视图与地址表交互（原型画面基准）
+
+要做的事（按优先级）：
+
+1) **修 bug：面板顶部被裁**。
+   现在打开面板时，tab 行上面还有一行（标题/诊断条）被屏幕顶部切掉（截图 docs/screenshots/m1-panel.png 能看到）。
+   原因大概是面板总高 > 可用高度、顶部对齐到负坐标。修法：面板整体高度不得超过可用区域
+   （DecorView 高度 - 状态栏 - 底部导航），内容超了就让中间的列表区滚动，不要整体顶出去。
+   修完必须重新在模拟器上截图确认（见第 4 步）。
+
+2) **地址表页（第二个页签，现在是空壳）**：
+   - 从搜索页的结果行点「+」→ 把该地址加进地址表（带默认描述、类型）
+   - 每行：地址（HexCodec.formatAddr）、描述（可编辑，点一下弹 Keypad？不必须）、当前值（周期刷新，~500ms，
+     后台线程读 Native.readRaw，不在主线程）、冻结开关（→ Native.freeze(addr,type,value) / Native.unfreeze(addr)）、删除
+   - 冻结中的行要能一眼看出来（颜色/图标/文字）
+   - 地址表里的条目要是「同一份数据」：搜索页加进去之后，切到地址表能看到
+
+3) **hex 视图**：
+   - 入口：地址表行点地址、或搜索页结果行长按（你选一个顺手的）
+   - 内容：以目标地址为中心显示 ±64 字节（一行 8 或 16 字节，含偏移列 0x……、hex 列、ASCII 列），
+     用 Native.readBytes 读，读不到（null）显示「—」而不是崩
+   - 可以跳转：输入地址跳到别处（用 Keypad 输入 hex）
+   - 单字节编辑：点某个字节 → 弹 Keypad（2 位 hex）→ Native.writeBytes 写 1 个字节 → 成功后刷新该行
+   - 虚拟化：滚动不要卡（一次只渲染可见块；数据按 256B 一块懒读就行）
+   - hex 的字符串格式化一律用 HexCodec（不要自己写 toHex 逻辑）
+
+4) **必须真 build + 真上模拟器截图**：
+   - 先 build：
+       cd D:/my/ce2apk/payload/android && JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot' \
+         /d/tools/gradle-8.11.1/bin/gradle --no-daemon assembleDebug --console=plain
+   - 再把它塞进注入的包：
+       注意：tools/m0/build.sh 会用「payload/java/src + payload/android/.../ui/*.java」合成 payload.dex，
+       所以你只要改的是 ui/*.java 就行（core 的拷贝不要动，那是给 gradle 自己编的）
+       bash tools/m0/build.sh
+       bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk D:/my/ce2apk/payload/native/out/libscan-x86_64.so
+       bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+     （如果 native 那边正在改导致 so 编不出来：用已有的 out/libscan-x86_64.so 先测 UI）
+   - 用 adb shell input tap 模拟操作（先点悬浮球 → 打开面板；点输入框 → 键盘 → 输入 → 首次扫描 → 点「+」→
+     切地址表 → 点地址进 hex），每步 adb exec-out screencap -p 存到 docs/screenshots/ 下：
+       m2-panel-fixed.png、m2-addr-table.png、m2-hex.png
+   - 把实际 logcat 里的 [ui] / [overlay] 行也贴出来
+
+5) 更新 payload/android/README.md：新页面、交互、怎么 build、实测截图路径、哪些没做
+
+完成判定：gradle 真 intended build 通过；三张截图能看到（面板不再被裁、地址表有内容、hex 有数据）；
+不要求 native projects 完美，但调用了 Native.freeze / readBytes 等真接口。
+最后一段话汇报：改了哪些文件、截图路径、build 回显、没做完的。

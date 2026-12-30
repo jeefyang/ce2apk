@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace = 'com.ce2apk'
+    compileSdk = 35
+    buildToolsVersion = '35.0.1'
+
+    defaultConfig {
+        minSdk = 24
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    buildFeatures {
+        buildConfig = false
+        resValues = false
+        aidl = false
+        renderScript = false
+        shaders = false
+    }
+}
+
+dependencies {
+    // Pure Android framework UI: no AndroidX or XML resource dependencies.
+}

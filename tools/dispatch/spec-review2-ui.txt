@@ -1,0 +1,14 @@
+仓库 D:/my/ce2apk。**只读审查，不改文件。** 你是顶级 Android UI 工程师。审上一轮修复后的 UI 代码。
+
+范围：payload/android/lib/src/main/java/com/ce2apk/**、patcher/android/app/src/main/java/com/ce2apk/patcher/**
+
+背景：上一轮修过 12 条 UI 问题（主线程化、executor 生命周期、球位置 clamp、WindowInsets、小屏键盘、
+tab 切清输入、冻结行探针临时解冻、线程池拆分、Drawable 缓存、44dp 触摸目标）；本轮加了步进器（±/长按）和 long API 路由。
+
+重点：
+  1. 上一轮修复有没有引入新 bug（生命周期回调、postDelayed 泄漏、探针临时解冻后被用户点冻结、步进器长按抖动/连击）
+  2. 步进器：越界/冻结同步/连击防抖/双击误触
+  3. 还有没有主线程 IO、异常吞掉、内存增长
+  4. 面板在横竖屏切换、小屏、大屏(平板)下的边界
+
+输出（worker_done 报告，最多 10 条，P0/P1/P2）：[P?] 标题 / 位置 / 问题 / 证据 / 修法。没问题的模块一句话说清楚。

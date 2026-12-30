@@ -1,0 +1,48 @@
+仓库：D:/my/ce2apk  （Windows + Git Bash）
+
+你的任务：建一个 Android Gradle 工程骨架，作为「载荷」的 Android 侧 ——
+一个纯代码构建 UI 的库模块（无 XML 资源、无系统输入法）。
+
+只允许新建/修改 payload/android/** 下的文件，不要动 payload/java/**（那是给 PatchTool 用的 java 源码），
+也不要动 tools/、core/、docs/。
+
+环境（. tools/env.sh 就有）：
+  SDK=/d/android_sdk  BT=$SDK/build-tools/35.0.1  NDK=/d/android_sdk/ndk/27.2.12479018
+  GRADLE=/d/tools/gradle-8.11.1/bin/gradle   （已装，8.11.1）
+  JDK21=D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot
+  JDK11=D:\Program Files\Eclipse Adoptium\jdk-11.0.26.4-hotspot
+  网络能连 dl.google.com 和 services.gradle.org（下 AGP/依赖没问题）
+
+工程要求（payload/android/）：
+  settings.gradle.kts（或 groovy）+ build.gradle + gradle.properties + local.properties(sdk.dir=D\:\\android_sdk)
+  一个 Android library 模块（包名 com.ce2apk），compileSdk 35 / minSdk 24；AGP 版本自己选一个跟 Gradle 8.11.1 匹配的
+  （AGP 8.7~8.9），必须用 gradle 实际跑通：`gradle :lib:assembleDebug` 或 `gradle assembleDebug`
+
+  这个库不做成 <activity>，不做资源 XML，UI 全部代码堆：
+    lib/src/main/Java（或 kotlin，用 Java，与已有代码一致）：
+      com/ce2apk/Boot.java           —— 保留现在的 Boot 语义（attach_enter/attach_return/application_created 日志），
+                                       并加：System.loadLibrary("ce2apk") 的调用点 + so_loaded 日志（你在它里面调用，
+                                       异常要 catch；注意另有人在写同名文件 payload/java/src/com/ce2apk/Boot.java，
+                                       不要改那个，这里只写 lib 里的这份副本）
+      com/ce2apk/ui/FloatingBall.java —— 悬浮球：可拖、吸附屏幕边、半缩进、半透明；触摸目标 ≥44dp
+      com/ce2apk/ui/Panel.java         —— 三页签面板（搜索 / 地址表 / 设置），竖屏上下排、横屏左右排
+      com/ce2apk/ui/Keypad.java        —— 内嵌自绘键盘（0-9、A-F、退格、确定、0x 开关），绝不要用系统输入法
+      com/ce2apk/ui/Overlay.java       —— 把上面三个装起来：WindowManager 用一个 TYPE_APPLICATION_OVERLAY 的 View 或
+                                          直接把一个 FrameLayout 用 WindowManager.addView 挂到自己的窗口（不要弹 Activity）
+  所有 UI 用代码写（setBackgroundColor/自定义 draw 都行），不要 res/layout、不要 res/values
+
+  必须能跑通：`gradle assembleDebug` 成功产出 .aar 或 .apk（以你能编出来的为准），并把真实回显贴出来
+
+如果你把 UI 全部写完太大，宁可先把：
+  - 工程能 build
+  - FloatingBall 能拖能吸附（完整实现）
+  - Panel 三页签 + Keypad 自绘键盘（完整实现）
+  - Overlay 能把它们挂上（能编过）
+分两步提交，但都要能编译通过。
+
+注意：
+  - 不要自己编 NDK 的 so（别人在做），Java 侧 loadLibrary 调用点写好，编译能过就行
+  - 版本号、仓库都在 gradle 文件里固定好，别用动态版本
+  - 用 JDK21 或 JDK11 都行，gradle.properties 里写清楚 org.gradle.java.home 或不写（用 JAVA_HOME）
+
+最后用一段话汇报：工程结构、build 命令与真实回显（成功/失败都说清楚）、哪些 UI 写完了哪些没有。

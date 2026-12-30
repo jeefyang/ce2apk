@@ -1,0 +1,60 @@
+仓库：D:/my/ce2apk  （Windows + Git Bash；所有脚本用 bash 写）
+
+你的任务：把 M0b 的「打包侧」做出来 —— 让 PatchTool 能往 APK 里注入一个 .so，
+并在 verify.sh 里验收 logcat 的 `[CE2APK][boot] so_loaded`。
+
+只允许改这两个目录下的文件：
+  tools/m0/**        （src/PatchTool.java、run.sh、verify.sh、build.sh、README.md、fixtures/mk-*.sh）
+不要碰 payload/、core/、docs/ 下任何东西。不要改 Axml.java（已稳定）。
+
+环境（. tools/env.sh 就有）：
+  SDK=/d/android_sdk  BT=$SDK/build-tools/35.0.1  NDK=/d/android_sdk/ndk/27.2.12479018
+  JDK=/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot
+  运行中的模拟器：Android 11, x86_64, adb 设备 emulator-5554；用 `adb` 即可
+
+要做的事（按顺序，每步都要能跑）：
+
+1) PatchTool.java 加一个 CLI 分支：
+      java com.ce2apk.m0.PatchTool patch <in.apk> <out.apk> <payloadDex> <targetClass|none> [soPath] [abi=arm64-v8a|x86_64|all]
+   规则：
+     - 没给 soPath 时行为与现在完全一致（不能破坏已有 run.sh 调用）
+     - 给了 soPath：把 .so 以 `lib/<abi>/libce2apk.so` 写进 APK（abi 从 so 的 ELF e_machine 推：
+       EM_AARCH64(183)=arm64-v8a，EM_X86_64(62)=x86_64，EM_ARM(40)=armeabi-v7a；abi 参数可以强制覆盖）
+     - 已有的同名条目要覆盖掉，不能重复条目
+     - .so 必须 stored（不压缩）且 4KB 对齐 —— Android 要求 .so 在 zip 里对齐才能 mmap；
+       交给你实现：先写回 zip（其余条目保持 compressed），然后调 zipalign 用 -p 4（build-tools 35 支持 -P 16，
+       如果对 16KB 页设备友好就用 -P 16；查 zipalign 的帮助再决定，并把决定写进 README）
+     - 自检：写回后读一遍 zip，确认 lib/<abi>/libce2apk.so 存在、size 对、且 zipalign -c 通过
+
+2) run.sh：
+     - 增加可选参数：run.sh <in.apk> <out.apk> [libce2apk.so]（第三参可省）
+     - 给了 so：传给 PatchTool；自检里加一条「lib/x86_64/libce2apk.so 存在」
+     - 现在的 run.sh 会先体检 application@android:name，用 DexInfo 判 final —— 保持不动，别回归
+
+3) verify.sh：
+     - 现有检查（attach_enter / application_created）保留；再加一条：logcat 里必须有 `so_loaded`
+     - 只有「本次」的日志：继续用 --pid 过滤
+     - 注意：verify.sh 只对「打了 .so 的包」要求 so_loaded；如果传第三个参数 `--no-so` 就跳过这条
+       （现在 verify.sh 是 verify.sh <apk> <pkg>，加个可选第三参即可）
+
+4) 测试（必须真的跑）：
+     - 先用 bash build.sh 重新编译
+     - 需要一个测试 .so：如果 payload/native/ 下已经有了 libce2apk.so（别人正在写），可以用它；
+       没有的话你自己用 NDK 编一个最小的：clang -shared -fPIC（arm64 和 x86_64 各一个）。
+       不要修改 payload/ 下的文件，编译产物放 /tmp 或 tools/m0/build/ 下
+     - x86_64 的 so：bash run.sh fixtures/hello.apk out/hello-so.apk <你的 x86_64 .so> → 必须 exit 0，自检 OK
+     - 没给 so 的老路径：bash run.sh fixtures/hello.apk out/hello-patched.apk → 必须仍然 exit 0（不能回归）
+     - hermit 仍然 exit 3（final 类拒绝，不能回归）
+     - 如果模拟器还在（adb devices 有 emulator-5554）：再跑一次 verify.sh 看结果；PASS/FAIL 如实写
+
+5) 更新 tools/m0/README.md：写清楚 so 注入的用法、zipalign 的选择（-p 4 还是 -P 16，为什么）、
+   自检项、实测结果（贴命令和真实回显）
+
+完成的判定：
+  - bash build.sh 通过
+  - bash run.sh fixtures/hello.apk out/hello-patched.apk 通过（回归）
+  - bash run.sh fixtures/hello.apk out/hello-so.apk /tmp/x86_64.so 通过（新功能）
+  - bash run.sh fixtures/hermit-27.2.0.apk ... 仍然 exit 3
+  - 自检与 README 如实反映结果
+
+最后用一段话汇报：改了哪些文件、实测命令与回显、遗留问题。不要写「建议」类内容，只写你做到的和没做到的。

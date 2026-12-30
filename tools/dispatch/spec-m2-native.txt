@@ -1,0 +1,53 @@
+仓库 D:/my/ce2apk。任务：M2 的 native 部分 —— **冻结线程** + **字节级读写** + **地址有效性**。
+
+可改文件（只这些）：
+  payload/native/**                                （scan_session.c/h、jni_scan.c、新文件、build.sh、README）
+  payload/java/src/com/ce2apk/Boot.java            （只在 onCreate 里加 m2 冒烟 try/catch）
+  payload/java/src/com/ce2apk/core/Native.java     （只能加方法，不能改已定签名）
+不要碰 payload/android/**、core/**、tools/**、docs/**、payload/java/src/com/ce2apk/core/HexCodec.java。
+
+契约：见 payload/java/src/com/ce2apk/core/Native.java 末尾新加的 7 个方法（已写好签名，你实现）：
+  int   freeze(long addr, int type, double value)     // 1 成功 0 被拒
+  int   unfreeze(long addr)                            // 1 解掉了 0 本来没冻
+  void  unfreezeAll()
+  int   frozenCount()
+  byte[] readBytes(long addr, int len)                 // 地址不在任何已映射区域 → 返回 null（不崩）
+  int   writeBytes(long addr, byte[] data)             // 1 成功且回读一致 0 被拒
+  boolean isMapped(long addr)
+
+实现要求：
+1) 冻结线程（pthread，native）：
+   - 维护一张冻结表（addr, type, value[double]），加 mutex 保护
+   - 后台线程每 ~5–20ms 遍历表，把 value 写回（用 core/c 的 ce2_engine_write 同一个语义校验；
+     也可以用 ce2_mem_view + ce2_engine_write 对 8 字节窗口写）
+   - 写之前先确认地址还 mapped（否则跳过，别崩）
+   - 冻结是 best-effort：写失败不退出，记一次失败计数就行（可以在 frozenCount 之外加个 Native.freezeFailCount()？不要改签名，能不加就不加）
+   - 线程用 detached 或 join 都行；进程退出不要求清理
+2) readBytes/writeBytes：用 memcpy 从/向地址读写；
+   - readBytes 先确认 [addr, addr+len) 整段都在一个（或多个连续）已映射可读区域里，不在就返回 null
+   - writeBytes 同理，写之前确认 writable；写完回读比对，一致才返回 1
+   - len 上限保护（比如 > 1MB 直接拒绝）
+3) isMapped(addr)：重读 /proc/self/maps 判断 addr 是否落在某个可读区域（每次调用重读 maps，实现简单可靠）
+4) 已知 bug 要一起修：现在 readRaw/resultAddrs 的候选里，扫描后区域可能已被 unmap/复用，
+   UI 会显示 0。请让 scan_session 的 readRaw 在地址已经不在 maps 里时不返回假 0 —— 尽量让
+   UI 能用 isMapped 判断。想一个可行方案（例如 readRaw 返回 0 但 UI 先查 isMapped；
+   或者加 Native.isMapped 给 UI 用），把你的方案写进 README，别默默改语义。
+5) 冒烟（设备验证，必须真跑，模拟器在跑）：
+   - Boot.onCreate 加 m2 冒烟：
+       a) 用 int[4096] 数组取一个元素的"地址"——通过 scanFirst 找到它（参考现有 m1Smoke 的写法）
+       b) Native.freeze(addr, T_I32, 777.0) → 确认 frozenCount()==1
+       c) 把那个位置写成别的值（Native.write），sleep 100ms，readRaw → 应该是 777（被冻结线程写回来了）
+       d) unfreeze(addr) → frozenCount()==0
+       e) readBytes(addr-4, 16) 打印前 4 个字节的 hex（用 Integer.toHexString 拼就行）
+       f) isMapped(0x1L) 应该 false、isMapped(arr 地址) 应该 true
+       全部 log 成一行：[boot] m2_freeze=... m2_restored=... m2_unfrozen=... m2_bytes=... m2_mapped=...
+   - 跑：bash payload/native/build.sh（三 ABI）→ bash tools/m0/build.sh →
+     bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so →
+     bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+     把真实 logcat 回显贴进 README
+   - 失败不能崩宿主（全部 try/catch）
+
+6) 回归：run.sh hermit 仍 exit 3、不带 so 的 run.sh 仍 OK（你只要不改坏就没事）
+
+完成判定：三 ABI build OK；verify.sh PASS 且 logcat 有 m2_* 那行；README 写清实现与限制。
+最后一段话汇报：改的文件、真实回显、限制。不要写建议。

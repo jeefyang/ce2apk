@@ -1,0 +1,49 @@
+仓库 D:/my/ce2apk。任务：M6 的 **Android App**（手机端打包器的界面 + 流水线接线 + Shizuku 安装）。
+
+只允许改：patcher/android/**（新建 Gradle 工程）。
+不要碰 patcher/core/**（codex 在写它）、payload/**、tools/**、core/**、docs/**。
+
+先读：
+  patcher/core/src/com/ce2apk/patcher/Patcher.java      ← 契约（inspect/patch/Inspect/PatchResult/Progress）
+  patcher/core/src/com/ce2apk/patcher/PatcherErrors.java ← code 常量
+  docs/02-Patcher-注入打包器.md（流程 12 步、F-101..F-116、错误码表、Shizuku 约束）
+  payload/android/ 的 Gradle 工程写法可参考（AGP 8.7.3 + Gradle 8.11.1，纯代码 UI 不要 XML 资源）
+
+要做的事：
+1) patcher/android/ 新建 Gradle 工程：
+   settings.gradle(.kts) + build.gradle + gradle.properties + local.properties(sdk.dir=D:\\android_sdk)
+   一个 app 模块：namespace com.ce2apk.patcher，applicationId com.ce2apk.patcher，
+   compileSdk 35 / minSdk 24 / targetSdk 35，AGP 8.7.3，JDK 21（org.gradle.java.home 或 JAVA_HOME）
+   **UI 全部代码构建**（不要 res/layout xml、不要 res/values xml；AndroidManifest.xml 还是要有）
+2) 把 patcher/core/src 作为 sourceSet 加进 app（sourceSets.main.java.srcDirs += '../../core/src'），
+   这样 Patcher/PatcherErrors 直接可用（core 是纯 Java）。
+   ⚠️ Patcher 的实现由 codex 在写，可能还在变；你只要能编过就行。如果它还没实现完（throw UnsupportedOperationException），
+   UI 照常调用即可（先编过）。
+3) 界面（MainActivity，纯代码）：
+   - 「选择 APK」按钮 → ACTION_OPEN_DOCUMENT 选 apk（SAF），拿到 Uri → 拷到 cacheDir
+   - 「体检」→ Patcher.inspect(file)：显示 packageName / appName / minSdk / abis / 能否注入 / 不可注入时的 message+advice（红字）
+   - 「开始打包」→ 后台线程 Patcher.patch(inFile, outFile, payloadDex, payloadSo, progress)：
+       进度条 + 当前步骤文字（Progress.onStep） + 「取消」不要求（可以先不做）
+       成功 → 显示输出路径 + 四级自检结果（静态/安装/启动/功能，能做几级做几级）
+       失败 → 显示 message + advice（来自 PatcherErrors）
+   - payloadDex / payloadSo：先用 assets 里的占位（文件不存在时提示「缺载荷」）——把
+       D:/my/ce2apk/tools/m0/build/payload.dex 和 payload/native/out/libscan-x86_64.so 拷进 app/src/main/assets/ 也可以
+       （不上 assets 就放外部存储路径，你自己选，README 里说清楚）
+4) Shizuku（F-115）：加依赖 dev.rikka.shizuku:api + :provider（Maven 上下得到就用；下不到就在 README 里说明并做成
+   「Shizuku 可用 → 走 Shizuku；不可用 → 提示用户手动安装」的降级）。调用顺序：
+   pm uninstall <pkg> → pm install -r <apk> → monkey -p <pkg> -c android.intent.category.LAUNCHER 1 → logcat -d -t 500
+   用 Shizuku.newProcess(...) 或 ShizukuBinderWrapper 都行（按 Shizuku API 来）；拿不到 binder 就显示「未连接 Shizuku」。
+   错误码映射：把 pm install 的输出按 docs/02 的错误码表转成 PatcherErrors.message/advice 展示。
+5) 真 build：
+   cd D:/my/ce2apk/patcher/android && JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot' \
+     /d/tools/gradle-8.11.1/bin/gradle --no-daemon assembleDebug --console=plain
+   必须 BUILD SUCCESSFUL，产出 app-debug.apk
+6) 装到模拟器看一眼（adb 在跑；模拟器有 emulator-5554）：
+   adb install -r patcher/android/app/build/outputs/apk/debug/app-debug.apk
+   adb shell am start -n com.ce2apk.patcher/.MainActivity
+   adb exec-out screencap -p > docs/screenshots/m6-app-main.png
+   （如果 app 崩溃，把 logcat 里的 AndroidRuntime 贴出来并修）
+7) 写 patcher/android/README.md：结构、怎么 build、怎么装、截图路径、Shizuku 状态、没做的
+
+完成判定：gradle BUILD SUCCESSFUL；APK 装上能打开（截图能看到界面）。
+最后一段话汇报：文件、build 回显、截图、没做完的。

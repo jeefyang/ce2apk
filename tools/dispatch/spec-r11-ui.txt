@@ -1,0 +1,25 @@
+仓库 D:/my/ce2apk。任务：M5 的步进器 + 接上新的 64 位精确 API（避免 i64 走 double 丢精度）。
+
+只允许改 payload/android/**。不要碰 payload/java/**、payload/native/**、patcher/**、core/**、tools/**、docs/**。
+
+先读：
+  payload/java/src/com/ce2apk/core/Native.java（末尾新加 3 个方法：scanFirstLong / scanNextLong / writeLong）
+  payload/android/lib/src/main/java/com/ce2apk/ui/Panel.java（搜索页/结果行/键盘已接 Native）
+
+要做：
+1) 步进器（M5）：
+   - 结果行和地址表行的「值」旁边加 ± 按钮（短按 ±1，长按连续 ±10 更好，能做就做）：点一下就把该地址当前值改 ±1 / ±10
+     （用 Native.write/writeLong），改完刷新该行。范围由 ValueFormat 校验（越界就别写，给个短提示）。
+   - f32/f64 步进用 0.1 也行（或者 ±1，随你；README 写清楚）
+   - 触摸目标 ≥44dp
+2) 64 位精确：把整数类型的「扫描 / 再次扫描 / 写值」改走新 API：
+   - 整数（i8/i16/i32/i64）且输入能解析为 long 时 → 用 Native.scanFirstLong / scanNextLong / writeLong
+   - 浮点（f32/f64）或解析不出 long → 仍走原来的 scanFirst / scanNext / write
+   - 输入解析：你可以在 payload/android 的 core 拷贝里给 ValueFormat 加个 parseLong 辅助（但**不要改** payload/java 那份；
+     payload/android 那份是独立拷贝）。或者自己在 UI 层解析（十六进制/十进制/负数）也行。
+   - 原来的 ValueFormat 契约不动；内存越界/NaN 的行为保持
+3) 必须：gradle assembleDebug 成功；tools/m0 打包 + verify PASS；截一张带 ± 步进器的图（docs/screenshots/m8-stepper.png）；
+   如果能在模拟器上点一下步进器验证更好（用 adb tap，参考之前的做法）
+4) 更新 payload/android/README.md
+
+最后汇报：改了哪些文件、build 回显、截图、遗留。

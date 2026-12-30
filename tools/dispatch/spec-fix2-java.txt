@@ -1,0 +1,26 @@
+仓库 D:/my/ce2apk。任务：按第二轮 java 审查（codex `ctx_955b4b5af514`，0 P0 / 3 P1 / 4 P2）修复。
+
+只允许改：patcher/core/**、payload/java/**。不要碰 payload/native/**（native 那边会实现 freezeLong 的 JNI 体）、
+payload/android/**、patcher/android/**、tools/**、docs/**。
+
+要修（对应审查条目）：
+【P1】i64 冻结失真 → 在 payload/java/src/com/ce2apk/core/Native.java 加一个声明：
+        public static native int freezeLong(long addr, int type, long value);
+      （native 由另一个 worker 实现 Java_com_ce2apk_core_Native_freezeLong，签名一致）
+      另外把 ValueFormat 里把「整数解析为 long」的公共逻辑抽出来（例如 public static Long parseLong(String, int type, boolean hexMode)）
+      供 UI 侧复用 —— 但注意 payload/android 里也有一份拷贝，你只改 payload/java 的这份（UI 会去同步）。
+【P1】多 ABI 漏检：只检查「包含关系」，双 ABI 包只注入一份库 → 仅统计实际 lib/<abi>/*.so 目录（空目录不算），
+      逐 ABI 核对：每个原包 ABI 目录都要有对应载荷 .so（或者明确单 ABI 模式），冲突/缺失都拒绝并给错误码。
+【P1】ZIP 元数据未计预算：5 万个零长度条目能造 800MiB 填充 → 预算里加上条目名/extra 累计大小、
+      实际输出尺寸上限、中央目录大小限制；超限中止。
+【P2】路径穿越与重复名：preflight 拒绝 `../` 或绝对路径的 zip entry；非 dex 重名也提前拒绝。
+【P2】地址回绕：RuleSet.resolve / CwCheat.relativeOffset 对溢出/回绕做保护（非负检查或 Math.subtractExact，保留合法负差）。
+【P2】ELF 识别过宽：ApkZip/SelfCheck 里识别 .so 只查 20 字节魔数 → 校验 ELF class/类型 ET_DYN/程序头范围。
+【P2】AXML：styleCount>0 与非数字 previewSdk 的报错区分（「不支持」vs「损坏」）；追加字符串超 131072 上限预留。
+
+也要做：
+  - 测试：改了行为的地方补断言（Patcher / PatcherErrors 若新增错误码要加 message/advice，test_errors.sh 反射会抓）
+  - 跑：bash patcher/core/test.sh && test_errors.sh && test_tamper.sh，bash payload/java/test.sh（七套）全过。
+  - 写进 patcher/core/README.md 的「本轮修复」小节。
+
+最后汇报：修了哪几条、回显、遗留。

@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CE2APK · 手机端交互原型</title>
+<style>
+  :root{
+    --bg:#0b0e13; --bg2:#121722; --panel:#161c28; --line:#243044;
+    --txt:#e6edf7; --dim:#8a97ad; --accent:#4da3ff; --ok:#3ddc97; --warn:#ffb454; --bad:#ff6b6b;
+    --mono:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:radial-gradient(1200px 800px at 20% -10%,#16203a 0%,var(--bg) 60%);
+    color:var(--txt);font:14px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;
+    display:flex;justify-content:center;align-items:center;padding:24px;
+  }
+  .wrap{display:flex;gap:28px;align-items:flex-start}
+  /* ---------- 手机外壳 ---------- */
+  .phone{
+    position:relative;width:390px;height:844px;background:#05070a;border-radius:44px;
+    box-shadow:0 0 0 10px #1a1f2b,0 0 0 12px #0a0d12,0 40px 80px rgba(0,0,0,.6);
+    overflow:hidden;flex:0 0 auto;
+  }
+  .status{position:absolute;top:0;left:0;right:0;height:34px;display:flex;justify-content:space-between;
+    align-items:center;padding:0 22px;font-size:12px;color:#c9d4e6;z-index:60;pointer-events:none}
+  .viewport{position:absolute;inset:34px 0 0 0;overflow:hidden}
+  .view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);transition:transform .25s ease,opacity .25s ease}
+  .view.hidden{transform:translateX(6%);opacity:0;pointer-events:none}
+
+  /* ---------- Patcher ---------- */
+  .appbar{padding:14px 18px 10px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#141b29,#0f141d)}
+  .logo{font-weight:700;letter-spacing:.5px;font-size:19px}
+  .logo span{color:var(--accent)}
+  .sub{color:var(--dim);font-size:12px;margin-top:2px}
+  .pbody{flex:1;overflow:auto;padding:14px 14px 90px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .card.hidden{display:none}
+  .card h3{margin:0 0 10px;font-size:14px;font-weight:600;color:#cdd8ea;letter-spacing:.3px}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:13px;border-bottom:1px dashed #1e2838}
+  .kv:last-child{border-bottom:none}
+  .kv .k{color:var(--dim)}
+  .kv .v{font-family:var(--mono);color:#dbe6f6;text-align:right;word-break:break-all}
+  .btn{appearance:none;border:1px solid var(--line);background:#1b2434;color:var(--txt);
+    border-radius:10px;padding:11px 14px;font-size:14px;font-weight:600;cursor:pointer;width:100%}
+  .btn:hover{border-color:#31435e}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:linear-gradient(180deg,#2d6fd6,#1f56ae);border-color:#3b7de0}
+  .btn.primary:disabled{opacity:.45;cursor:not-allowed}
+  .btn.ghost{background:transparent}
+  .btn.small{width:auto;padding:7px 10px;font-size:12px;border-radius:8px;font-weight:500}
+  .badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600}
+  .badge.ok{background:rgba(61,220,151,.14);color:var(--ok)}
+  .badge.bad{background:rgba(255,107,107,.14);color:var(--bad)}
+  .badge.warn{background:rgba(255,180,84,.14);color:var(--warn)}
+  .steps{list-style:none;margin:0;padding:0}
+  .steps li{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:12.5px;color:#b7c4d8;font-family:var(--mono)}
+  .steps .ico{width:16px;flex:0 0 16px;text-align:center;color:var(--dim)}
+  .steps li.done .ico{color:var(--ok)}
+  .steps li.run .ico{color:var(--accent);animation:spin 1s linear infinite;display:inline-block}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .console{font-family:var(--mono);font-size:11.5px;color:#9fe6c4;background:#080c12;border:1px solid var(--line);
+    border-radius:10px;padding:10px;white-space:pre-wrap;line-height:1.6;max-height:180px;overflow:auto}
+  .filepick{display:flex;flex-direction:column;gap:8px}
+  .file{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--line);
+    border-radius:10px;padding:10px;cursor:pointer;background:#121825}
+  .file:hover{border-color:#31435e}
+  .file .n{font-size:13px;font-weight:600}
+  .file .p{font-size:11px;color:var(--dim);font-family:var(--mono)}
+
+  /* ---------- 游戏 ---------- */
+  .game{position:absolute;inset:0;background:
+      radial-gradient(600px 380px at 50% 18%,#1d3557 0%,#0a0f18 70%);overflow:hidden}
+  .game:before{content:'';position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,255,255,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px);
+    background-size:32px 32px;opacity:.5}
+  .hud{position:absolute;top:14px;left:14px;right:14px;display:flex;gap:8px;z-index:2}
+  .hud-item{flex:1;background:rgba(10,16,26,.72);border:1px solid #2a3a52;border-radius:10px;padding:8px 10px;
+    display:flex;flex-direction:column;gap:2px;backdrop-filter:blur(6px)}
+  .hud-item .k{font-size:10px;color:#8fa2bd;letter-spacing:1px}
+  .hud-item .v{font-family:var(--mono);font-size:18px;font-weight:700;color:#eaf2ff}
+  .sprite{position:absolute;left:50%;top:36%;width:120px;height:120px;margin-left:-60px;border-radius:18px;
+    background:linear-gradient(160deg,#2f6ea8,#193a5e);border:2px solid #4b8ac0;box-shadow:0 0 40px rgba(77,163,255,.25)}
+  .sprite:after{content:'PPSSPP';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    font-family:var(--mono);font-size:13px;color:#bcd9f5;letter-spacing:2px}
+  .hint{position:absolute;left:14px;right:14px;top:92px;font-size:12px;color:#a9bcd6;background:rgba(10,16,26,.7);
+    border:1px dashed #2f4258;border-radius:10px;padding:8px 10px;z-index:2}
+  .actions{position:absolute;left:14px;right:14px;bottom:18px;display:flex;gap:8px;z-index:2}
+  .gbtn{flex:1;appearance:none;border:1px solid #2d425e;background:rgba(16,24,38,.9);color:#d8e6fa;
+    border-radius:12px;padding:12px 6px;font-size:13px;font-weight:600;cursor:pointer}
+  .gbtn:active{transform:translateY(1px)}
+  .shop{position:absolute;inset:0;background:rgba(10,14,22,.985);z-index:22;display:flex;flex-direction:column;padding:14px 14px 18px}
+  .shop.hidden{display:none}
+  .shop-hd{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-weight:700;font-size:15px}
+  .shop-hd .btn{margin-left:auto}
+  .srow{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:#101724}
+  .sname{flex:1;font-weight:600}
+  .sid{display:block;font-size:10px;color:#6f8bb0;font-family:var(--mono)}
+  .sprice{width:72px;text-align:right;font-family:var(--mono);color:#ffd894;font-size:12px}
+  .sstock{width:64px;text-align:right;font-family:var(--mono);color:#9ec5f0;font-size:12px}
+  .shop-tip{margin-top:auto;font-size:11.5px;color:var(--dim);border-top:1px dashed #2a3a52;padding-top:8px;line-height:1.5}
+  .hb{cursor:pointer;border-radius:2px}
+  .hb.cur{background:#2f4a6b;color:#fff;box-shadow:0 0 0 1px #4da3ff}
+  .ball{position:absolute;right:6px;top:44%;width:46px;height:46px;border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#5fb0ff,#1f5fb8 70%);color:#fff;font-weight:800;font-size:13px;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:20;
+    box-shadow:0 6px 18px rgba(31,95,184,.55),0 0 0 4px rgba(77,163,255,.12);user-select:none}
+  .ball:active{transform:scale(.96)}
+
+  /* ---------- 面板 ---------- */
+  .panel{position:absolute;right:8px;top:104px;width:318px;max-height:660px;z-index:30;
+    background:rgba(16,21,31,.97);border:1px solid #27364b;border-radius:16px;display:flex;flex-direction:column;
+    box-shadow:0 18px 50px rgba(0,0,0,.6);overflow:hidden;backdrop-filter:blur(8px)}
+  .panel.hidden{display:none}
+  .phead{display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid var(--line);background:#131a27}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .phead .t{font-size:12.5px;font-weight:700;letter-spacing:.4px}
+  .phead .sp{flex:1}
+  .iconbtn{background:transparent;border:1px solid transparent;color:var(--dim);border-radius:8px;width:26px;height:26px;
+    cursor:pointer;font-size:13px}
+  .iconbtn:hover{border-color:var(--line);color:var(--txt)}
+  .tabs{display:flex;border-bottom:1px solid var(--line);background:#111823}
+  .tabs button{flex:1;background:transparent;border:none;color:var(--dim);padding:9px 0;font-size:12.5px;cursor:pointer;
+    border-bottom:2px solid transparent;font-weight:600}
+  .tabs button.on{color:var(--txt);border-bottom-color:var(--accent)}
+  .tabs .cnt{display:inline-block;min-width:16px;padding:0 4px;border-radius:99px;background:#24344a;font-size:10px;color:#b9c9de}
+  .pane{display:none;padding:10px;overflow:auto}
+  .pane.on{display:block}
+  .row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+  select,input[type=text]{background:#0d131d;border:1px solid var(--line);color:var(--txt);border-radius:9px;
+    padding:8px 9px;font-size:13px;font-family:var(--mono);outline:none;min-width:0}
+  select:focus,input:focus{border-color:#3b6ea8}
+  .grow{flex:1}
+  .lbl{font-size:11px;color:var(--dim);width:44px;flex:0 0 44px}
+  .two{display:flex;gap:8px}
+  .two .btn{padding:10px 8px}
+  .count{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#b9c9de;margin:8px 0 6px}
+  .count b{color:#fff;font-family:var(--mono);font-size:14px}
+  .list{max-height:210px;overflow:auto;border-top:1px solid var(--line)}
+  .rrow{display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #1b2433;font-family:var(--mono);font-size:12px}
+  .rrow .a{color:#9ec5f0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rrow .v{color:#fff}
+  .rrow .pv{color:#5f7391;width:56px;text-align:right}
+  .rrow .add{width:22px;height:22px;border-radius:6px;border:1px solid var(--line);background:#151d2b;color:#9ec5f0;cursor:pointer}
+  .rrow .add:hover{border-color:#3b6ea8}
+  .empty{padding:16px 4px;color:#5f7391;font-size:12px;text-align:center}
+  .arow{border-bottom:1px solid #1b2433;padding:9px 2px}
+  .arow .l1{display:flex;align-items:center;gap:8px}
+  .arow .addr{font-family:var(--mono);font-size:11.5px;color:#9ec5f0}
+  .arow .val{margin-left:auto;font-family:var(--mono);font-size:15px;font-weight:700;color:#fff;cursor:pointer;
+    border-bottom:1px dashed #3b6ea8;padding:0 2px}
+  .arow .l2{display:flex;gap:8px;align-items:center;margin-top:6px}
+  .arow .l2 label{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim);cursor:pointer}
+  .frozen .val{color:var(--warn)}
+  .hexline{font-family:var(--mono);font-size:11.5px;display:flex;gap:8px;padding:2px 0;white-space:nowrap}
+  .hexline .had{color:#6f8bb0}
+  .hexline .hb{color:#c7d6ea}
+  .hexline .hb.hot{color:#ffb454;font-weight:700}
+  .hexline .ha{color:#4c5f79}
+  .hexhint{font-size:11px;color:var(--dim);margin:6px 0}
+
+  /* ---------- 浮层（键盘 / 步进器 / 探针） ---------- */
+  .sheet{position:absolute;left:8px;right:8px;bottom:8px;z-index:40;background:#10161f;border:1px solid #2a3a52;
+    border-radius:14px;padding:10px;box-shadow:0 -10px 40px rgba(0,0,0,.6)}
+  .sheet.hidden{display:none}
+  .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .keys button{padding:12px 0;font-size:16px;font-family:var(--mono);border-radius:10px;border:1px solid var(--line);
+    background:#18202e;color:var(--txt);cursor:pointer}
+  .keys button:active{background:#22304a}
+  .keys button.wide{grid-column:span 2}
+  .sheet .head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--dim);margin-bottom:8px}
+  .stepper{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .stepper button{padding:12px 0;font-family:var(--mono);font-size:14px;border-radius:10px;border:1px solid var(--line);
+    background:#18202e;color:var(--txt);cursor:pointer}
+  .stepper button:active{background:#22304a}
+  .stepper .cur{grid-column:span 4;text-align:center;font-family:var(--mono);font-size:25px;font-weight:700;color:#fff;
+    padding:6px 0;border-bottom:1px solid var(--line);margin-bottom:4px}
+  .verdict{font-size:13px;line-height:1.6;color:#cfe0f5}
+  .verdict b{color:#fff}
+  .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.4);z-index:35}
+  .backdrop.hidden{display:none}
+  .chip{position:absolute;left:14px;z-index:25;font-size:12px;padding:6px 10px;border-radius:99px;display:none}
+  .chip.show{display:block}
+  .chip.freeze{top:132px;background:rgba(255,180,84,.15);border:1px solid rgba(255,180,84,.5);color:#ffcea0}
+  .chip.undo{bottom:72px;background:rgba(77,163,255,.16);border:1px solid rgba(77,163,255,.5);color:#bfdcff;cursor:pointer}
+  .rhead{display:flex;gap:8px;font-size:10px;color:#5f7391;padding:4px 2px;border-bottom:1px solid #1b2433}
+  .rhead span:nth-child(1){flex:1}
+  .rhead span:nth-child(2){width:54px;text-align:right}
+  .rhead span:nth-child(3){width:56px;text-align:right}
+  .rhead span:nth-child(4){width:22px}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .toast{position:absolute;left:50%;bottom:96px;transform:translateX(-50%) translateY(10px);background:rgba(20,28,40,.96);
+    border:1px solid #2f4258;color:#dfeaf8;padding:9px 14px;border-radius:10px;font-size:12.5px;z-index:70;
+    opacity:0;transition:.2s;pointer-events:none;max-width:300px;text-align:center}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  /* ---------- 侧栏 ---------- */
+  .side{width:300px;color:var(--dim);font-size:12.5px;line-height:1.7}
+  .side h2{color:#dbe6f6;font-size:15px;margin:0 0 8px}
+  .side ol{padding-left:18px;margin:0 0 14px}
+  .side code{font-family:var(--mono);color:#9ec5f0;background:#0d131d;padding:1px 5px;border-radius:4px}
+  .side .replay{width:100%;margin-top:8px}
+  @media (max-width:780px){
+    body{padding:0;align-items:flex-start}
+    .wrap{flex-direction:column;gap:0}
+    .phone{width:100vw;height:100vh;border-radius:0;box-shadow:none}
+    .side{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>▂▄▆ 87%</span></div>
+    <div class="viewport">
+
+      <!-- ===== Patcher ===== -->
+      <section class="view" id="v-patcher">
+        <div class="appbar">
+          <div class="logo"><span>CE</span>2APK</div>
+          <div class="sub">注入式内存修改 · 手机端打包器</div>
+        </div>
+        <div class="pbody" id="pbody"></div>
+      </section>
+
+      <!-- ===== Game ===== -->
+      <section class="view hidden" id="v-game">
+        <div class="game">
+          <div class="hud">
+            <div class="hud-item"><span class="k">金币</span><span class="v" id="hudGold">100</span></div>
+            <div class="hud-item"><span class="k">HP</span><span class="v" id="hudHp">100</span></div>
+            <div class="hud-item"><span class="k">关卡</span><span class="v">1-1</span></div>
+          </div>
+          <div class="hint" id="hint">点右侧悬浮球打开面板</div>
+          <div class="sprite"></div>
+          <div class="actions">
+            <button class="gbtn" data-act="spend">花钱 -10</button>
+            <button class="gbtn" data-act="hurt">受伤 -10</button>
+            <button class="gbtn" data-act="heal">治疗 +10</button>
+            <button class="gbtn" data-act="shop">商店</button>
+          </div>
+
+          <div class="shop hidden" id="shopPanel">
+            <div class="shop-hd"><span>村口商店</span><span id="shopGold">金币 0</span><button class="btn small" id="shopClose">返回</button></div>
+            <div id="shopRows"></div>
+            <div class="shop-tip">买一件 → 库存 3→2 → 回面板搜 2；在 hex 里点 itemId 那个字节（01→04）就能换商品</div>
+          </div>
+        </div>
+
+        <div class="ball" id="ball">CE</div>
+
+        <!-- 面板 -->
+        <div class="panel hidden" id="panel">
+          <div class="phead">
+            <span class="dot"></span><span class="t">CE2APK</span><span class="sp"></span>
+            <button class="iconbtn" id="btnEye" title="穿透态（不吃触摸）">👁</button>
+            <button class="iconbtn" id="btnClose" title="收起">—</button>
+          </div>
+          <div class="tabs">
+            <button data-tab="search" class="on">搜索</button>
+            <button data-tab="addr">地址 <span class="cnt" id="addrCount">0</span></button>
+            <button data-tab="mem">内存</button>
+          </div>
+
+          <!-- 搜索页 -->
+          <div class="pane on" id="pane-search">
+            <div class="row">
+              <span class="lbl">扫描</span>
+              <select id="selScan" class="grow">
+                <option value="exact">精确值</option>
+                <option value="unknown">未知初始值</option>
+                <option value="changed">变化（再次）</option>
+                <option value="same">未变（再次）</option>
+                <option value="up">变大（再次）</option>
+                <option value="down">变小（再次）</option>
+              </select>
+            </div>
+            <div class="row">
+              <span class="lbl">数值</span>
+              <input id="valInput" type="text" class="grow" value="100" readonly placeholder="点这里输入">
+              <button class="btn small" id="btnRadix" title="输入进制：十进制 / 十六进制">0x</button>
+            </div>
+            <div class="row">
+              <span class="lbl">类型</span>
+              <select id="selType" class="grow">
+                <option value="i32">i32</option>
+                <option value="i16">i16</option>
+                <option value="i8">i8</option>
+                <option value="f32">f32</option>
+                <option value="bytes">Bytes(hex)</option>
+              </select>
+              <span class="lbl" style="width:auto">对齐</span>
+              <select id="selAlign">
+                <option value="4">4</option>
+                <option value="2">2</option>
+                <option value="1">1</option>
+              </select>
+            </div>
+            <div class="two">
+              <button class="btn primary" id="btnFirst">首次搜索</button>
+              <button class="btn" id="btnNext" disabled>再次搜索</button>
+            </div>
+            <div class="count">
+              <span id="cntText">尚未搜索</span>
+              <button class="btn small ghost" id="btnUndo">撤销</button>
+            </div>
+            <div class="list" id="resList"><div class="empty">输入数值，点击「首次搜索」</div></div>
+          </div>
+
+          <!-- 地址页 -->
+          <div class="pane" id="pane-addr">
+            <div class="list" id="addrList" style="max-height:420px"><div class="empty">还没有地址，先搜一个数值</div></div>
+          </div>
+
+          <!-- 内存页 -->
+          <div class="pane" id="pane-mem">
+            <div class="row">
+              <span class="lbl">地址</span>
+              <input id="hexAddr" type="text" class="grow" value="5234A8C8">
+              <button class="btn small" id="btnHexGo">跳转</button>
+            </div>
+            <div class="hexhint">橙色 = 落在 1..0x100 的小整数（疑似 ID 字段）</div>
+            <div id="hexView" style="font-size:11px"></div>
+          </div>
+        </div>
+
+        <!-- 键盘 -->
+        <div class="sheet hidden" id="keypad">
+          <div class="head"><span id="kpTitle">输入数值</span><span id="kpVal">100</span></div>
+          <div class="keys" id="kpKeys"></div>
+        </div>
+
+        <!-- 步进器 -->
+        <div class="sheet hidden" id="stepper">
+          <div class="head"><span id="stAddr">0x…</span><span id="stTip">点 +/- 立即写入</span></div>
+          <div class="stepper">
+            <div class="cur" id="stCur">0</div>
+            <button data-d="-10">-10</button><button data-d="-1">-1</button>
+            <button data-d="1">+1</button><button data-d="10">+10</button>
+            <button class="btn ghost" id="stRestore" style="grid-column:span 2;padding:11px 0">还原原值</button>
+            <button class="btn primary" id="stClose" style="grid-column:span 2;padding:11px 0">完成</button>
+          </div>
+        </div>
+
+        <!-- 探针 -->
+        <div class="sheet hidden" id="probeSheet">
+          <div class="head"><span>探针</span><span id="prAddr">0x…</span></div>
+          <div class="verdict" id="prVerdict"></div>
+          <div class="two" style="margin-top:10px">
+            <button class="btn" id="prClose">关闭</button>
+            <button class="btn primary" id="prFollow">用恢复值再搜</button>
+          </div>
+        </div>
+
+        <div class="chip freeze" id="freezeChip"></div>
+        <div class="chip undo" id="undoChip"></div>
+        <div class="backdrop hidden" id="backdrop"></div>
+        <div class="toast" id="toast"></div>
+      </section>
+
+    </div>
+  </div>
+
+  <aside class="side">
+    <h2>这是什么的原型</h2>
+    <p>对应 <code>docs/</code> 里那套需求的手机端交互：<b>打包器</b> + <b>游戏内悬浮面板</b>。</p>
+    <ol>
+      <li>选一个 APK，看体检报告</li>
+      <li>点「开始打包」，看 10 步流水线</li>
+      <li>Shizuku 安装并启动 → 进入游戏</li>
+      <li>点右侧悬浮球打开面板</li>
+      <li>搜 <code>100</code> → 回游戏点「花钱 -10」→ 再搜 <code>90</code> → 收敛到 1 条</li>
+      <li>点 ＋ 加入地址表 → 点数值用步进器改 → 看游戏里的金币变</li>
+      <li>勾「冻结」试试游戏里再花钱</li>
+      <li>点「探针」看判定结论（HP 那条会给 clamp）</li>
+    </ol>
+    <button class="btn replay" id="btnReplay">重置原型</button>
+  </aside>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  const $  = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+
+  /* =========================================================
+     模拟内存：word(4 字节) 表；地址 0x5234A000 起 6000 个槽
+     ========================================================= */
+  function mulberry32(a){
+    return function(){
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  const BASE = 0x5234A000, SLOTS = 6000;
+  const GOLD  = 0x5234A8C8;
+  const HP    = 0x5234C120;
+  const MAXHP = 0x5234C124;
+  /* 商店表：3 条 × 8 字节 = { itemId(u16), price(u16), stock(u16), flags(u16) } */
+  const SHOP_BASE = 0x5234D0B0, SHOP_N = 3;
+  const ITEMS = { 1:'小血瓶', 2:'铁剑', 3:'魔力药', 4:'龙鳞甲', 5:'传送石', 6:'火之杖' };
+  const SHOP_INIT = [[1,10,3],[2,50,2],[3,30,5]];
+
+  const MEM = new Map();
+  (function seed(){
+    const rnd = mulberry32(20240101);
+    for (let i = 0; i < SLOTS; i++) MEM.set(BASE + i*4, Math.floor(rnd()*1000));
+    MEM.set(GOLD, 100); MEM.set(HP, 100); MEM.set(MAXHP, 100);
+  })();
+
+  function read16(a){ return readByte(a) | (readByte(a + 1) << 8); }
+  function write16(a, v){ writeByte(a, v & 0xFF); writeByte(a + 1, (v >> 8) & 0xFF); }
+
+  /* 把商店表写进模拟内存 */
+  SHOP_INIT.forEach((e, i) => {
+    const a = SHOP_BASE + i * 8;
+    write16(a, e[0]); write16(a + 2, e[1]); write16(a + 4, e[2]); write16(a + 6, 0);
+  });
+
+  const hex = a => '0x' + (a >>> 0).toString(16).toUpperCase().padStart(8,'0');
+
+  function readByte(a){
+    const base = a & ~3;
+    const w = MEM.get(base) || 0;
+    return (w >>> ((a & 3) * 8)) & 0xFF;
+  }
+  function writeByte(a, b){
+    const base = a & ~3;
+    const w = MEM.get(base) || 0;
+    const sh = (a & 3) * 8;
+    MEM.set(base, ((w & ~(0xFF << sh)) | ((b & 0xFF) << sh)) >>> 0);
+  }
+  function readU(a, size){
+    let v = 0;
+    for (let i = 0; i < size; i++) v += readByte(a+i) * Math.pow(256, i);
+    return v;
+  }
+  function writeU(a, size, v){
+    v = Math.max(0, Math.floor(v));
+    for (let i = 0; i < size; i++) writeByte(a+i, Math.floor(v / Math.pow(256,i)) & 0xFF);
+  }
+  const _dv = new DataView(new ArrayBuffer(4));
+  function wordToFloat(w){ _dv.setUint32(0, w >>> 0, true); return _dv.getFloat32(0, true); }
+  const TSIZE = { i32:4, i16:2, i8:1, f32:4 };
+  function readVal(addr, type){
+    if (type === 'f32') return wordToFloat(readU(addr, 4));
+    return readU(addr, TSIZE[type]);
+  }
+  function writeVal(addr, type, v){
+    if (type === 'f32') { _dv.setFloat32(0, v, true); writeU(addr,4,_dv.getUint32(0,true)); }
+    else writeU(addr, TSIZE[type], v);
+  }
+
+  /* ---- Bytes 类型：十六进制字节序列，支持 ?? 通配 ---- */
+  function bhex(b){ return b.toString(16).padStart(2,'0').toUpperCase(); }
+  function readBytesHex(addr, len){
+    const out = [];
+    for (let i = 0; i < len; i++) out.push(bhex(readByte(addr + i)));
+    return out.join(' ');
+  }
+  function parseBytePattern(str){
+    const parts = String(str).trim().toUpperCase().split(/\s+/).filter(Boolean);
+    if (!parts.length) return null;
+    const pat = [], mask = [];
+    for (const t of parts){
+      if (t === '??' || t === '?'){ pat.push(0); mask.push(0); }
+      else {
+        if (!/^[0-9A-F]{1,2}$/.test(t)) return null;
+        pat.push(parseInt(t, 16)); mask.push(1);
+      }
+    }
+    return { pat, mask, len: pat.length };
+  }
+  function matchBytes(addr, p){
+    for (let i = 0; i < p.len; i++) if (p.mask[i] && readByte(addr + i) !== p.pat[i]) return false;
+    return true;
+  }
+  function writeBytesHex(addr, str){
+    const p = parseBytePattern(str);
+    if (!p) return false;
+    for (let i = 0; i < p.len; i++) if (p.mask[i]) writeByte(addr + i, p.pat[i]);
+    return true;
+  }
+  /* 地址表统一读写入口：数值类型 / bytes */
+  function entryVal(e){
+    return e.type === 'bytes' ? readBytesHex(e.addr, e.len) : readVal(e.addr, e.type);
+  }
+  function entryWrite(e, v){
+    if (e.type === 'bytes') return writeBytesHex(e.addr, v);
+    writeVal(e.addr, e.type, v); return true;
+  }
+
+  /* =========================================================
+     Patcher
+     ========================================================= */
+  const APKS = [
+    { name:'PPSSPP 1.17.6.apk', pkg:'org.ppsspp.ppsspp', ok:true,
+      info:{ minSdk:24, abi:'arm64-v8a, armeabi-v7a', dex:3, extract:'false', sig:'9E 1C 77 … 3A' } },
+    { name:'MyBoy! 2.0.6.apk', pkg:'com.fastemulator.gba', ok:true,
+      info:{ minSdk:21, abi:'arm64-v8a', dex:2, extract:'false', sig:'4B 02 F5 … 1C' } },
+    { name:'某游戏盒子（加固）.apk', pkg:'com.xxx.gamebox', ok:false,
+      reason:'检测到加固壳类 com.stub.StubApp —— 不支持' }
+  ];
+  const BUILD_STEPS = [
+    '解析 AndroidManifest.xml（AXML）',
+    '体检：minSdk 24 · arm64-v8a · 3 dex · extractNativeLibs=false',
+    '修改 &lt;application android:name&gt; → com.ce2apk.Boot',
+    '生成 Bootstrap dex（dexlib2，1 个类）',
+    '写入 classes4.dex（预编译载荷 UI + 扫描桥）',
+    '写入 lib/arm64-v8a/libutil.so（STORED · 4K 对齐）',
+    '重写 ZIP（214 个原始条目原样保留）',
+    'zipalign',
+    'apksigner sign（v1 + v2 + v3）',
+    '静态自检：manifest · dex · ABI · 签名'
+  ];
+  const INSTALL_LOG = [
+    '$ pm uninstall org.ppsspp.ppsspp',
+    '  Success',
+    '$ pm install -r /data/local/tmp/ppsspp-patched.apk',
+    '  Success',
+    '$ monkey -p org.ppsspp.ppsspp -c android.intent.category.LAUNCHER 1',
+    '$ logcat -d -t 50 | grep CE2APK',
+    '  [CE2APK][boot] so_loaded',
+    '  [CE2APK][boot] panel_attached'
+  ];
+
+  const pbody = $('#pbody');
+  let picked = null, buildTimer = null, installTimer = null;
+
+  function renderPatcher(){
+    clearTimeout(buildTimer); clearTimeout(installTimer);
+
+    if (!picked){
+      pbody.innerHTML = `
+        <div class="card">
+          <h3>选择目标 APK</h3>
+          <div class="filepick" id="fpick">
+            ${APKS.map((a,i)=>`
+              <div class="file" data-i="${i}">
+                <div>
+                  <div class="n">${a.name}</div>
+                  <div class="p">${a.pkg}</div>
+                </div>
+                <span class="badge ${a.ok?'ok':'bad'}">${a.ok?'可注入':'阻断'}</span>
+              </div>`).join('')}
+          </div>
+        </div>
+        <div class="card" style="color:var(--dim);font-size:12.5px">
+          流程：体检 → 改 manifest → 塞 dex/so → 重写 ZIP → 对齐 → 签名 → Shizuku 安装 → 自检
+        </div>`;
+      $$('#fpick .file').forEach(el => el.addEventListener('click', () => {
+        picked = APKS[+el.dataset.i];
+        renderPatcher();
+      }));
+      return;
+    }
+
+    if (!picked.ok){
+      pbody.innerHTML = `
+        <div class="card">
+          <h3>体检 <span class="badge bad">失败</span></h3>
+          <div class="kv"><span class="k">文件</span><span class="v">${picked.name}</span></div>
+          <div class="kv"><span class="k">包名</span><span class="v">${picked.pkg}</span></div>
+          <div class="kv"><span class="k">原因</span><span class="v" style="color:var(--bad)">${picked.reason}</span></div>
+          <div style="margin-top:12px"><button class="btn" id="btnBack">换一个 APK</button></div>
+        </div>`;
+      $('#btnBack').onclick = () => { picked = null; renderPatcher(); };
+      return;
+    }
+
+    pbody.innerHTML = `
+      <div class="card">
+        <h3>体检报告 <span class="badge ok">通过</span></h3>
+        <div class="kv"><span class="k">文件</span><span class="v">${picked.name}</span></div>
+        <div class="kv"><span class="k">包名</span><span class="v">${picked.pkg}</span></div>
+        <div class="kv"><span class="k">application@name</span><span class="v">（无）→ 走静态 Bootstrap</span></div>
+        <div class="kv"><span class="k">minSdk / targetSdk</span><span class="v">${picked.info.minSdk} / 34</span></div>
+        <div class="kv"><span class="k">ABI</span><span class="v">${picked.info.abi}</span></div>
+        <div class="kv"><span class="k">dex</span><span class="v">${picked.info.dex} 个（新增 classes4.dex）</span></div>
+        <div class="kv"><span class="k">extractNativeLibs</span><span class="v">${picked.info.extract}</span></div>
+        <div class="kv"><span class="k">签名</span><span class="v">${picked.info.sig} · 非 debug</span></div>
+        <div style="margin-top:12px"><button class="btn primary" id="btnBuild">开始打包</button></div>
+      </div>
+      <div class="card hidden" id="buildCard">
+        <h3>打包中…</h3>
+        <ul class="steps" id="stepList"></ul>
+      </div>
+      <div class="card hidden" id="installCard">
+        <h3>安装与启动（Shizuku）</h3>
+        <div class="console" id="instLog"></div>
+        <div style="margin-top:10px"><button class="btn primary" id="btnEnter" disabled>进入游戏</button></div>
+      </div>
+
+      <div class="card" style="color:var(--dim);font-size:12px">
+        提示：补丁包与原始包签名不同，首次安装需卸载原版（存档会丢，需提前在模拟器里导出存档）。
+      </div>`;
+
+    $('#btnBuild').onclick = startBuild;
+  }
+
+  function startBuild(){
+    $('#btnBuild').disabled = true;
+    const card = $('#buildCard'); card.classList.remove('hidden');
+    const ul = $('#stepList');
+    ul.innerHTML = BUILD_STEPS.map((s,i)=>`<li id="st${i}"><span class="ico">○</span><span>${s}</span></li>`).join('');
+    let i = 0;
+    const tick = () => {
+      if (i > 0){ const p = $('#st'+(i-1)); p.classList.remove('run'); p.classList.add('done'); p.querySelector('.ico').textContent = '✓'; }
+      if (i >= BUILD_STEPS.length){ startInstall(); return; }
+      const cur = $('#st'+i); cur.classList.add('run'); cur.querySelector('.ico').textContent = '⟳';
+      i++; buildTimer = setTimeout(tick, 180 + Math.random()*120);
+    };
+    tick();
+  }
+
+  function startInstall(){
+    const card = $('#installCard'); card.classList.remove('hidden');
+    const log = $('#instLog');
+    let i = 0;
+    const tick = () => {
+      if (i >= INSTALL_LOG.length){ $('#btnEnter').disabled = false; return; }
+      log.textContent += (i ? '\n' : '') + INSTALL_LOG[i];
+      log.scrollTop = log.scrollHeight;
+      i++; installTimer = setTimeout(tick, 220);
+    };
+    tick();
+    $('#btnEnter').onclick = enterGame;
+  }
+
+  /* =========================================================
+     搜素引擎（模拟）
+     ========================================================= */
+  const S = { cand: [], hasScan: false, undo: null, lastType: 'i32', lastAlign: 4,
+              meta: null, cond: null, lastWrite: null };
+  const addrEntries = [];
+  let freezeTimer = null;
+
+  function toast(msg, ms=1600){
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(t._t); t._t = setTimeout(()=>t.classList.remove('show'), ms);
+  }
+
+  let radix = 'dec';                       // 'dec' | 'hex'（只影响数值输入，不影响类型）
+  function inputMode(){ return $('#selType').value === 'bytes' ? 'bytes' : radix; }
+  function scanValue(){
+    const s = $('#valInput').value.trim();
+    if (s === '') return null;
+    if (inputMode() === 'hex'){
+      const n = parseInt(s.replace(/^0x/i, ''), 16);
+      return Number.isFinite(n) ? n : null;
+    }
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  /* 只有「校验通过、即将真正开扫」时才压栈，避免非法输入把有效快照冲掉 */
+  function pushUndo(){
+    S.undo = S.hasScan
+      ? { cand: S.cand.map(c=>({...c})), meta: S.meta ? {...S.meta} : null,
+          cond: S.cond ? {...S.cond} : null }   /* 存上一轮的扫描条件，而不是当前控件值 */
+      : null;
+  }
+  function captureCond(){
+    return { mode: $('#selScan').value, type: $('#selType').value,
+             align: $('#selAlign').value, text: $('#valInput').value, radix };
+  }
+
+  function firstScan(){
+    const type = $('#selType').value, align = +$('#selAlign').value;
+    const mode = $('#selScan').value;
+    if (mode !== 'exact' && mode !== 'unknown'){
+      toast('首次搜索只能用「精确值」或「未知初始值」'); return;
+    }
+
+    /* Bytes：字节序列匹配，逐字节偏移，不要求对齐 */
+    if (type === 'bytes'){
+      const p = parseBytePattern($('#valInput').value);
+      if (!p){ toast('字节格式：64 00 00 00 或 ?? ?? 0F 27'); return; }
+      pushUndo();
+      const res = [];
+      const end = BASE + SLOTS * 4 - p.len;
+      for (let a = BASE; a <= end; a++){
+        if (matchBytes(a, p)){
+          const cur = readBytesHex(a, p.len);
+          res.push({ addr: a, prev: cur, cur, len: p.len });
+        }
+      }
+      S.cand = res; S.hasScan = true;
+      S.meta = { type: 'bytes', align: 1, len: p.len };
+      S.cond = captureCond();
+      S.lastType = type; S.lastAlign = 1;
+      renderResults();
+      toast('字节序列搜索完成 · ' + res.length + ' 个命中');
+      return;
+    }
+
+    const v = mode === 'exact' ? scanValue() : null;
+    if (mode === 'exact' && v === null){ toast('先输入数值'); return; }
+
+    pushUndo();
+    const res = [];
+    const end = BASE + SLOTS * 4;
+    for (let addr = BASE; addr < end; addr += align){
+      if (mode === 'exact'){
+        if (readVal(addr, type) === v) res.push({ addr, prev:v, cur:v });
+      } else {
+        res.push({ addr, prev:null, cur:readVal(addr, type) });
+      }
+    }
+    S.cand = res; S.hasScan = true;
+    S.meta = { type, align, len: TSIZE[type] };
+    S.cond = captureCond();
+    S.lastType = type; S.lastAlign = align;
+    renderResults();
+    if (mode === 'unknown') toast('已建立基线，去游戏里让数值变化，再选「变化」搜一次');
+  }
+
+  function nextScan(){
+    if (!S.hasScan){ toast('先做一次首次搜索'); return; }
+    const type = $('#selType').value;
+    const mode = $('#selScan').value;
+    if (mode === 'unknown'){ toast('「未知初始值」只能用于首次搜索'); return; }
+    if (S.meta && S.meta.type !== type){
+      toast('类型已从 ' + S.meta.type + ' 变成 ' + type + ' —— 请重新「首次搜索」'); return;
+    }
+
+    if (type === 'bytes'){
+      const p = parseBytePattern($('#valInput').value);
+      if (!p){ toast('字节格式：64 00 00 00 或 ?? ?? 0F 27'); return; }
+      pushUndo();
+      S.cand = S.cand.filter(c => matchBytes(c.addr, p))
+                     .map(c => ({ addr: c.addr, prev: c.cur, cur: readBytesHex(c.addr, p.len), len: p.len }));
+      S.meta = { type: 'bytes', align: 1, len: p.len };
+      S.cond = captureCond();
+      renderResults();
+      return;
+    }
+
+    const v = scanValue();
+    if (mode === 'exact' && v === null){ toast('先输入数值'); return; }
+    pushUndo();
+    const out = [];
+    for (const c of S.cand){
+      const cur = readVal(c.addr, type);
+      let keep = false;
+      switch(mode){
+        case 'exact':   keep = (cur === v); break;
+        case 'changed': keep = (cur !== c.cur); break;
+        case 'same':    keep = (cur === c.cur); break;
+        case 'up':      keep = (cur > c.cur); break;
+        case 'down':    keep = (cur < c.cur); break;
+      }
+      if (keep) out.push({ addr:c.addr, prev:c.cur, cur });
+    }
+    S.cand = out;
+    S.cond = captureCond();
+    renderResults();
+  }
+
+  function undoScan(){
+    if (!S.undo){ toast('没有可撤销的扫描'); return; }
+    const u = S.undo;
+    S.cand = u.cand; S.hasScan = true; S.meta = u.meta; S.cond = u.cond;
+    if (u.cond){
+      $('#selScan').value = u.cond.mode;
+      $('#selType').value = u.cond.type;
+      $('#selAlign').value = u.cond.align;
+      $('#valInput').value = u.cond.text;
+      radix = u.cond.radix;
+      syncRadixUi();
+    }
+    S.undo = null;
+    renderResults(); toast('已撤销上一次扫描（条件一并还原）');
+  }
+
+  function renderResults(){
+    const list = $('#resList');
+    $('#cntText').innerHTML = S.hasScan
+      ? `找到 <b>${S.cand.length.toLocaleString()}</b> 个`
+      : '尚未搜索';
+    $('#btnNext').disabled = !S.hasScan;
+    $('#btnUndo').disabled = !S.undo;
+    if (!S.hasScan){ list.innerHTML = '<div class="empty">输入数值，点击「首次搜索」</div>'; return; }
+    if (S.cand.length === 0){
+      list.innerHTML = `<div class="empty">0 个命中<br><br>
+        <button class="btn small" id="zeroUndo">撤销上一步</button>
+        <button class="btn small" id="zeroReset" style="margin-left:6px">重新开始</button></div>`;
+      $('#zeroUndo').onclick = () => undoScan();
+      $('#zeroReset').onclick = () => { S.cand=[]; S.hasScan=false; S.meta=null; S.undo=null; renderResults(); };
+      return;
+    }
+
+    const m = S.meta || { type: $('#selType').value, align: 4, len: 4 };
+    const live = c => m.type === 'bytes' ? readBytesHex(c.addr, m.len) : readVal(c.addr, m.type);
+    const head = `<div class="rhead"><span>地址</span><span>当前</span><span>上轮</span><span></span></div>`;
+
+    if (S.cand.length === 1){
+      const c = S.cand[0];
+      list.innerHTML = head + `
+        <div class="rrow">
+          <span class="a">${hex(c.addr)}</span>
+          <span class="v">${fmt(live(c))}</span>
+          <span class="pv">${c.prev===null?'—':fmt(c.prev)}</span>
+          <button class="add" data-addr="${c.addr}" title="加入地址表">＋</button>
+        </div>
+        <div style="padding:10px 0 4px">
+          <button class="btn primary" id="btnQuickEdit">改一次…（写入并返回游戏）</button>
+        </div>`;
+      list.querySelector('.add').onclick = () => addAddr(c.addr);
+      $('#btnQuickEdit').onclick = () => quickEdit(c, m);
+      return;
+    }
+
+    const shown = S.cand.slice(0, 80);
+    list.innerHTML = head + shown.map(c=>`
+      <div class="rrow">
+        <span class="a">${hex(c.addr)}</span>
+        <span class="v">${fmt(live(c))}</span>
+        <span class="pv">${c.prev===null?'—':fmt(c.prev)}</span>
+        <button class="add" data-addr="${c.addr}" title="加入地址表">＋</button>
+      </div>`).join('')
+      + (S.cand.length > shown.length ? `<div class="empty">… 还有 ${S.cand.length - shown.length} 条</div>` : '');
+    list.querySelectorAll('.add').forEach(b => b.onclick = () => addAddr(+b.dataset.addr));
+  }
+
+  /* 一个命中时的「改一次」：写入 → 收起面板 → 回到游戏 → 留一个短时撤销入口 */
+  function quickEdit(c, m){
+    const cur = m.type === 'bytes' ? readBytesHex(c.addr, m.len) : readVal(c.addr, m.type);
+    const mode = m.type === 'bytes' ? 'bytes' : (radix === 'hex' ? 'hex' : 'dec');
+    openKeypad(mode, '', v => {
+      if (m.type === 'bytes'){
+        if (!writeBytesHex(c.addr, v)){ toast('字节格式：64 00 00 00 或 ?? ?? 0F 27'); return; }
+      } else {
+        const n = radix === 'hex' ? parseInt(String(v).replace(/^0x/i, ''), 16) : Number(v);
+        if (!Number.isFinite(n)){ toast('数值不对'); return; }
+        writeVal(c.addr, m.type, n);
+      }
+      S.lastWrite = { addr: c.addr, type: m.type, len: m.len, prev: cur };
+      renderHud();
+      $('#panel').classList.add('hidden'); $('#ball').style.display = 'flex'; $('#hint').style.display = '';
+      const after = m.type === 'bytes' ? v : fmt(readVal(c.addr, m.type));
+      showUndoChip(`已写入 ${hex(c.addr)} → ${after}（原 ${fmt(cur)}）`);
+    });
+  }
+
+  let chipTimer = null;
+  function showUndoChip(text){
+    const chip = $('#undoChip');
+    chip.textContent = text + ' · 点此撤销';
+    chip.classList.add('show');
+    clearTimeout(chipTimer);
+    chipTimer = setTimeout(() => chip.classList.remove('show'), 8000);
+  }
+  function undoLastWrite(){
+    const w = S.lastWrite;
+    if (!w) return;
+    if (w.type === 'bytes') writeBytesHex(w.addr, w.prev); else writeVal(w.addr, w.type, w.prev);
+    S.lastWrite = null;
+    $('#undoChip').classList.remove('show');
+    renderHud(); renderResults(); toast('已撤销写入');
+  }
+
+  function fmt(v){
+    if (typeof v !== 'number') return String(v);
+    return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(3);
+  }
+
+  /* =========================================================
+     地址表
+     ========================================================= */
+  function addAddr(addr){
+    if (addrEntries.some(e=>e.addr===addr)){ toast('已在地址表里'); return; }
+    const m = S.meta || { type: $('#selType').value, align: 4, len: 0 };
+    const e = { addr, type: m.type, len: m.len || 0, frozen: false, freezeVal: null, orig: null };
+    addrEntries.push(e);
+    switchTab('addr');
+    renderAddr();
+    toast('已加入地址表');
+  }
+
+  function renderAddr(){
+    $('#addrCount').textContent = addrEntries.length;
+    const box = $('#addrList');
+    if (!addrEntries.length){ box.innerHTML = '<div class="empty">还没有地址，先搜一个数值</div>'; return; }
+    box.innerHTML = addrEntries.map((e,i)=>{
+      const cur = entryVal(e);
+      return `
+      <div class="arow ${e.frozen?'frozen':''}" data-i="${i}">
+        <div class="l1">
+          <span class="addr">${hex(e.addr)}</span>
+          <span class="val" data-v="${i}">${fmt(cur)}</span>
+        </div>
+        <div class="l2">
+          <label><input type="checkbox" data-f="${i}" ${e.frozen?'checked':''}> 冻结</label>
+          <button class="btn small ghost" data-p="${i}">探针</button>
+          ${e.orig !== null ? `<button class="btn small ghost" data-u="${i}">还原</button>` : ''}
+          <button class="btn small ghost" data-r="${i}">移除</button>
+          <span style="margin-left:auto;color:#5f7391;font-size:11px">${e.type}</span>
+        </div>
+      </div>`;
+    }).join('');
+
+    box.querySelectorAll('.val').forEach(el => el.onclick = () => openEntryEditor(addrEntries[+el.dataset.v]));
+    box.querySelectorAll('[data-f]').forEach(el => el.onchange = () => {
+      const e = addrEntries[+el.dataset.f];
+      e.frozen = el.checked;
+      if (e.frozen){ e.freezeVal = entryVal(e); toast('已冻结（每 100ms 回写）'); }
+      else toast('已取消冻结');
+      renderAddr();
+    });
+    box.querySelectorAll('[data-p]').forEach(el => el.onclick = () => probe(addrEntries[+el.dataset.p]));
+    box.querySelectorAll('[data-u]').forEach(el => el.onclick = () => {
+      const e = addrEntries[+el.dataset.u];
+      if (e.orig === null) return;
+      if (e.frozen){ e.frozen = false; e.freezeVal = null; toast('已解除冻结'); }
+      entryWrite(e, e.orig);
+      e.orig = null;
+      renderAddr(); renderHud();
+      toast('已还原为写入前的值');
+    });
+    box.querySelectorAll('[data-r]').forEach(el => el.onclick = () => {
+      const e = addrEntries[+el.dataset.r];
+      if (stepEntry === e){ closeSheet(); stepEntry = null; }   /* 编辑中的条目被移除 → 立刻关掉编辑器 */
+      addrEntries.splice(+el.dataset.r, 1);
+      renderAddr();
+    });
+  }
+
+  /* 冻结：每 100ms 回写 */
+  freezeTimer = setInterval(() => {
+    let dirty = false;
+    for (const e of addrEntries){
+      if (e.frozen && e.freezeVal !== null){
+        const cur = entryVal(e);
+        if (cur !== e.freezeVal){ entryWrite(e, e.freezeVal); dirty = true; }
+      }
+    }
+    /* 模拟游戏的「每帧 clamp」：HP 超过 MAXHP 就被写回上限（探针的结论要和它对得上） */
+    if (readU(HP, 4) > readU(MAXHP, 4)){ writeU(HP, 4, readU(MAXHP, 4)); dirty = true; }
+    if (dirty) renderHud();
+  }, 100);
+
+  /* 实时刷新地址表数值（只改文本，避免重建 DOM 造成点击丢失） */
+  function refreshAddrValues(){
+    const box = $('#addrList');
+    if (!box) return;
+    box.querySelectorAll('.arow').forEach(row => {
+      const i = +row.dataset.i;
+      const e = addrEntries[i];
+      if (!e) return;
+      const v = row.querySelector('.val');
+      if (v) v.textContent = fmt(entryVal(e));
+      row.classList.toggle('frozen', !!e.frozen);
+    });
+  }
+  setInterval(() => {
+    if ($('#pane-addr').classList.contains('on')) refreshAddrValues();
+    renderHud();
+    const n = addrEntries.filter(e => e.frozen).length;
+    const chip = $('#freezeChip');
+    if (n > 0){ chip.textContent = '❄ 冻结中 ×' + n + '（点此查看）'; chip.classList.add('show'); }
+    else chip.classList.remove('show');
+  }, 300);
+
+  /* ---------- 浮层（键盘 / 步进器 / 探针）统一开关 + 遮罩 ---------- */
+  const SHEETS = ['#keypad', '#stepper', '#probeSheet'];
+  let stepEntry = null;
+  function hideSheets(){
+    SHEETS.forEach(s => $(s).classList.add('hidden'));
+  }
+  function closeSheet(){
+    $('#backdrop').classList.add('hidden');
+    hideSheets();
+    stepEntry = null;
+  }
+  function openSheet(sel){
+    hideSheets();
+    $('#backdrop').classList.remove('hidden');
+    $(sel).classList.remove('hidden');
+  }
+
+  /* =========================================================
+     步进器
+     ========================================================= */
+  function openEntryEditor(e){
+    if (e.type === 'bytes'){
+      openKeypad('bytes', entryVal(e), v => {
+        const old = entryVal(e);
+        if (!writeBytesHex(e.addr, v)){ toast('字节格式：64 00 00 00 或 ?? ?? 0F 27'); return; }
+        if (e.orig === null) e.orig = old;                    /* 首次写入前的快照 */
+        if (e.frozen) e.freezeVal = entryVal(e);
+        renderAddr(); renderHud();
+        toast('已写入 ' + v + '（原 ' + old + '）');
+      });
+      return;
+    }
+    openStepper(e);
+  }
+
+  function openStepper(e){
+    stepEntry = e;                                           /* 绑定条目对象，不用下标 */
+    $('#stAddr').textContent = hex(e.addr);
+    $('#stCur').textContent = fmt(entryVal(e));
+    $('#stTip').textContent = e.type + ' · ' + TSIZE[e.type] + ' 字节 · 立即写入';
+    openSheet('#stepper');
+  }
+  function stepBy(d){
+    const e = stepEntry; if (!e) return;
+    if (e.orig === null) e.orig = entryVal(e);                /* 首次写入前拍快照 */
+    const v = readVal(e.addr, e.type) + d;
+    const max = ({ i8: 255, i16: 65535, i32: 0xFFFFFFFF })[e.type] || 0xFFFFFFFF;
+    if (v < 0 || v > max){ toast('超出 ' + e.type + ' 范围（0 .. ' + max + '）'); return; }
+    entryWrite(e, v);
+    if (e.frozen) e.freezeVal = entryVal(e);
+    $('#stCur').textContent = fmt(entryVal(e));
+    renderHud(); renderAddr();
+  }
+
+  /* =========================================================
+     探针
+     ========================================================= */
+  function probe(e){
+    const v = entryVal(e);
+    const isHp = e.addr === HP;
+    let html, follow = v;
+    if (isHp){
+      html = `<b>观测</b>：写入哨兵（如 9999）后，约 100ms 内被写回 <b>${v}</b>。<br>
+              <b>可能原因</b>：被限制（clamp），上限 = <b>${v}</b>。<br>
+              <b>建议</b>：用 ${v} 再搜一轮，找上限字段。<br>
+              <i>（演示用的模拟结论）</i>`;
+      $('#prFollow').style.display = '';
+    } else if (e.frozen){
+      html = `<b>观测</b>：已冻结，值为 <b>${v}</b>（由冻结线程每 100ms 回写）。<br>
+              <b>说明</b>：冻结先于探针判定，建议先取消冻结再探针。`;
+      $('#prFollow').style.display = 'none';
+    } else {
+      html = `<b>观测</b>：写入哨兵后 2 秒内未观察到恢复。<br>
+              <b>结论</b>：稳定，可直接修改。<br>
+              <b>注</b>：探针只给出现象与可能原因，不排除更长时间的延迟写入。`;
+      $('#prFollow').style.display = 'none';
+    }
+    $('#prAddr').textContent = hex(e.addr);
+    $('#prVerdict').innerHTML = html;
+    $('#prFollow').onclick = () => {
+      $('#selType').value = e.type === 'bytes' ? 'bytes' : e.type;
+      if (e.type !== 'bytes'){ radix = 'dec'; syncRadixUi(); }
+      $('#valInput').value = String(follow);
+      $('#selScan').value = 'exact';
+      closeSheet();
+      switchTab('search');                 /* 跟搜后立刻能看到结果 */
+      firstScan();
+    };
+    openSheet('#probeSheet');
+  }
+
+  /* =========================================================
+     Hex 视图
+     ========================================================= */
+  let hexBase = GOLD;
+  function renderHex(){
+    const box = $('#hexView');
+    const start = (hexBase & ~0x7) - 16;   /* 目标地址落在第 3 行左右 */
+    let out = '';
+    for (let row = 0; row < 14; row++){
+      const a = start + row*8;
+      let bs = '', as = '';
+      for (let i = 0; i < 8; i++){
+        const b = readByte(a+i);
+        const word = readU((a+i) & ~3, 4);
+        const hot = (word >= 1 && word <= 0x100 && ((a+i) & ~3) >= BASE && ((a+i) & ~3) <= BASE + SLOTS*4);
+        bs += `<span class="hb${hot?' hot':''}${a+i===hexBase?' cur':''}" data-a="${a+i}">${b.toString(16).padStart(2,'0')}</span> `;
+        as += (b >= 32 && b < 127) ? String.fromCharCode(b) : '.';
+      }
+      out += `<div class="hexline"><span class="had">${hex(a).slice(2)}</span><span>${bs}</span><span class="ha">${as}</span></div>`;
+    }
+    box.innerHTML = out;
+  }
+
+  /* 在 hex 视图里点某个字节 → 直接改（1 个字节，00~FF） */
+  function editByte(addr){
+    const cur = readByte(addr);
+    openKeypad('hex', '', v => {
+      const n = parseInt(String(v).replace(/^0x/i, ''), 16);
+      if (!Number.isFinite(n) || n < 0 || n > 255){ toast('请输入 1 个字节（00 ~ FF）'); return; }
+      writeByte(addr, n);
+      renderHex(); renderShop(); renderHud();
+      if (S.hasScan) renderResults();
+      toast('字节 ' + hex(addr) + '：' + bhex(cur) + ' → ' + bhex(n));
+    }, '修改字节 @ ' + hex(addr) + '（原 ' + bhex(cur) + '）');
+  }
+
+  /* =========================================================
+     键盘
+     ========================================================= */
+  let kpBuf = '', kpMode = 'dec', kpCb = null;
+
+  function renderKeys(mode){
+    const k = $('#kpKeys');
+    if (mode === 'dec'){
+      k.innerHTML = ['1','2','3','4','5','6','7','8','9','0'].map(x=>`<button data-k="${x}">${x}</button>`).join('')
+        + '<button data-k="clr">AC</button><button data-k="del">⌫</button>'
+        + '<button data-k="ok" class="wide">确定</button><button data-k="cancel">取消</button>';
+    } else {
+      const hex = ['1','2','3','4','5','6','7','8','9','A','B','C','D','E','F','0'];
+      k.innerHTML = hex.map(x=>`<button data-k="${x}">${x}</button>`).join('')
+        + (mode === 'bytes' ? '<button data-k="sp">空格</button><button data-k="qq">??</button>' : '')
+        + '<button data-k="clr">AC</button><button data-k="del">⌫</button>'
+        + '<button data-k="ok" class="wide">确定</button><button data-k="cancel">取消</button>';
+    }
+  }
+
+  function openKeypad(mode, initial, cb, title){
+    kpMode = mode; kpCb = cb; kpBuf = initial || '';
+    renderKeys(mode);
+    $('#kpTitle').textContent = title || (mode === 'dec' ? '输入数值（十进制）'
+                              : mode === 'hex' ? '输入数值（十六进制）'
+                              : '输入字节序列（十六进制，?? 通配）');
+    $('#kpVal').textContent = kpBuf || '(空)';
+    openSheet('#keypad');
+  }
+
+  function kpPress(k){
+    if (k === 'cancel'){ closeSheet(); return; }
+    if (k === 'ok'){
+      if (!kpBuf.trim()){ toast('还没输入'); return; }
+      const v = kpBuf.trim();
+      const cb = kpCb;
+      closeSheet();
+      if (cb) cb(v);
+      return;
+    }
+    if (k === 'del') kpBuf = kpBuf.slice(0, -1);
+    else if (k === 'clr') kpBuf = '';
+    else if (k === 'sp'){ if (kpBuf && !kpBuf.endsWith(' ')) kpBuf += ' '; }
+    else if (k === 'qq'){ if (kpBuf && !kpBuf.endsWith(' ')) kpBuf += ' '; kpBuf += '??'; }
+    else if (kpMode === 'dec'){ if (kpBuf.length < 10) kpBuf += k; }
+    else { if (kpBuf.length < 48) kpBuf += k; }
+    $('#kpVal').textContent = kpBuf || '(空)';
+  }
+
+  /* =========================================================
+     视图 / 事件绑定
+     ========================================================= */
+  function exitPassThrough(keepHidden){
+    const p = $('#panel');
+    p.style.pointerEvents = '';
+    p.style.opacity = '';
+    const ball = $('#ball');
+    ball.textContent = 'CE';
+    ball.style.display = (p.classList.contains('hidden') || keepHidden) ? 'flex' : 'none';
+  }
+
+  function syncRadixUi(){
+    const b = $('#btnRadix');
+    const isBytes = $('#selType').value === 'bytes';
+    b.textContent = isBytes ? 'BYTES' : (radix === 'hex' ? '0x ✓' : '0x');
+    b.classList.toggle('primary', isBytes || radix === 'hex');
+  }
+
+  function switchTab(name){
+    $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    $$('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + name));
+    if (name === 'addr') renderAddr();
+    if (name === 'mem') renderHex();
+  }
+
+  function renderShop(){
+    $('#shopGold').textContent = '金币 ' + fmt(readU(GOLD, 4));
+    $('#shopRows').innerHTML = Array.from({length: SHOP_N}, (_, i) => {
+      const a = SHOP_BASE + i * 8;
+      const id = read16(a), price = read16(a + 2), stock = read16(a + 4);
+      const name = ITEMS[id] || ('未知 #' + id);
+      return `<div class="srow">
+        <div class="sname">${name}<span class="sid">@${hex(a).slice(2)} · id ${id}</span></div>
+        <div class="sprice">${price} 金币</div>
+        <div class="sstock">库存 ${stock}</div>
+        <button class="btn small ${stock > 0 ? 'primary' : ''}" data-buy="${i}" ${stock > 0 ? '' : 'disabled'}>买</button>
+      </div>`;
+    }).join('');
+    document.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => buyItem(+b.dataset.buy));
+  }
+
+  function buyItem(i){
+    const a = SHOP_BASE + i * 8;
+    const id = read16(a), price = read16(a + 2), stock = read16(a + 4);
+    const gold = readU(GOLD, 4);
+    if (stock <= 0){ toast('已售罄'); return; }
+    if (gold < price){ toast('金币不足（需要 ' + price + '）'); return; }
+    writeU(GOLD, 4, gold - price);
+    write16(a + 4, stock - 1);
+    renderHud(); renderShop();
+    if (S.hasScan) renderResults();
+    toast('买下 ' + (ITEMS[id] || ('#' + id)) + ' · 金币 ' + (gold - price) + ' · 库存 ' + (stock - 1));
+  }
+
+  function renderHud(){
+    $('#hudGold').textContent = fmt(readU(GOLD,4));
+    $('#hudHp').textContent = fmt(readU(HP,4));
+  }
+
+  function enterGame(){
+    $('#v-patcher').classList.add('hidden');
+    $('#v-game').classList.remove('hidden');
+    renderHud();
+    setTimeout(()=>toast('已进入游戏 · 点右侧 CE 悬浮球', 2200), 300);
+  }
+
+  function bind(){
+    $('#btnFirst').onclick = firstScan;
+    $('#btnNext').onclick  = nextScan;
+    $('#btnUndo').onclick  = undoScan;
+    $('#valInput').onclick = () => {
+      /* 打开键盘时不预填旧值（否则第一次输入会变成 10090），旧值显示在标题栏 */
+      openKeypad(inputMode(), '', v => { $('#valInput').value = v; });
+    };
+    $('#btnRadix').onclick = () => {
+      if ($('#selType').value === 'bytes'){ toast('Bytes 类型固定为十六进制字节序列'); return; }
+      radix = radix === 'hex' ? 'dec' : 'hex';
+      $('#btnRadix').textContent = radix === 'hex' ? '0x ✓' : '0x';
+      $('#btnRadix').classList.toggle('primary', radix === 'hex');
+      const cur = $('#valInput').value.trim();
+      if (/^[0-9A-Fa-f]+$/.test(cur)){
+        $('#valInput').value = radix === 'hex'
+          ? Number(cur).toString(16).toUpperCase()
+          : String(parseInt(cur, 16) || 0);
+      }
+      toast(radix === 'hex' ? '输入进制：十六进制（按 0x 解析）' : '输入进制：十进制');
+    };
+    $('#selType').onchange = () => {
+      const t = $('#selType').value;
+      const b = $('#btnRadix');
+      if (t === 'bytes'){
+        b.textContent = 'BYTES'; b.classList.add('primary');
+        $('#valInput').value = '64 00 00 00';
+      } else {
+        b.textContent = radix === 'hex' ? '0x ✓' : '0x';
+        b.classList.toggle('primary', radix === 'hex');
+        if (/\s/.test($('#valInput').value)) $('#valInput').value = '100';
+      }
+      if (S.hasScan){
+        S.cand = []; S.hasScan = false; S.meta = null; S.undo = null;
+        renderResults();
+        toast('类型已变更 · 上一轮结果已清空');
+      }
+    };
+
+    $$('.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+
+    $('#ball').onclick = () => {
+      const p = $('#panel');
+      if (p.style.pointerEvents === 'none'){       /* 穿透态下球变成「退出穿透」 */
+        exitPassThrough();
+        return;
+      }
+      p.classList.remove('hidden');
+      $('#ball').style.display = 'none';
+      $('#hint').style.display = 'none';
+    };
+    $('#btnClose').onclick = () => {
+      $('#panel').classList.add('hidden');
+      $('#ball').style.display = 'flex';
+      $('#hint').style.display = '';
+      if ($('#panel').style.pointerEvents === 'none') exitPassThrough(true);
+    };
+    $('#btnEye').onclick = () => {
+      const p = $('#panel');
+      const on = p.style.pointerEvents !== 'none';
+      hideSheets();
+      p.style.pointerEvents = on ? 'none' : '';
+      p.style.opacity = on ? '0.5' : '';
+      if (on){
+        $('#ball').style.display = 'flex';        /* 球召回：用来退出穿透态 */
+        $('#ball').textContent = '↩';
+        toast('穿透态：面板不吃触摸 · 点右侧 ↩ 退出');
+      } else {
+        exitPassThrough();
+        toast('已恢复可交互');
+      }
+    };
+    $('#backdrop').onclick = () => closeSheet();
+    $('#undoChip').onclick = () => undoLastWrite();
+    $('#freezeChip').onclick = () => { $('#panel').classList.remove('hidden'); $('#ball').style.display='none'; switchTab('addr'); };
+
+    $$('.gbtn').forEach(b => b.onclick = () => {
+      const act = b.dataset.act;
+      if (act === 'spend'){ writeU(GOLD,4, Math.max(0, readU(GOLD,4)-10)); }
+      if (act === 'hurt'){  writeU(HP,4, Math.max(0, readU(HP,4)-10)); }
+      if (act === 'heal'){  writeU(HP,4, Math.min(readU(MAXHP,4), readU(HP,4)+10)); }
+      if (act === 'shop'){  $('#shopPanel').classList.remove('hidden'); renderShop(); return; }
+      renderHud();
+      if (S.hasScan) renderResults();
+    });
+
+    $('#shopClose').onclick = () => { $('#shopPanel').classList.add('hidden'); renderHud(); };
+
+    $('#hexView').addEventListener('click', ev => {
+      const el = ev.target.closest('.hb[data-a]');
+      if (!el) return;
+      hexBase = +el.dataset.a;
+      renderHex();
+      editByte(hexBase);
+    });
+
+    $('#kpKeys').addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-k]');
+      if (b) kpPress(b.dataset.k);
+    });
+    $$('#stepper .stepper button[data-d]').forEach(b => b.onclick = () => stepBy(+b.dataset.d));
+    $('#stClose').onclick = () => closeSheet();
+    $('#stRestore').onclick = () => {
+      const e = stepEntry; if (!e || e.orig === null){ toast('还没改过，无需还原'); return; }
+      if (e.frozen){ e.frozen = false; e.freezeVal = null; toast('已解除冻结并还原'); }
+      entryWrite(e, e.orig);
+      e.orig = null;
+      $('#stCur').textContent = fmt(entryVal(e));
+      renderHud(); renderAddr();
+      toast('已还原为写入前的值');
+    };
+    $('#prClose').onclick = () => closeSheet();
+    $('#btnHexGo').onclick = () => {
+      const v = parseInt($('#hexAddr').value.replace(/^0x/i,''), 16);
+      if (!Number.isFinite(v)) { toast('地址格式不对'); return; }
+      hexBase = v; renderHex();
+    };
+    $('#btnReplay').onclick = () => location.reload();
+  }
+
+  /* 提示语随阶段变化 */
+  let hintStage = 0;
+  function updateHint(){
+    const h = $('#hint');
+    if (!S.hasScan){ h.textContent = '① 打开面板 → 输入数值 → 点「首次搜索」'; }
+    else if (S.cand.length > 1){ h.textContent = '② 回游戏里让这个数值变化 → 回来输入新值「再次搜索」'; }
+    else if (S.cand.length === 1){ h.textContent = '③ 只剩 1 条 → 点「改一次…」直接写入并返回游戏'; }
+    else { h.textContent = '命中 0 条 —— 换个值，或撤销上一步'; }
+  }
+  setInterval(updateHint, 400);
+
+  /* 启动 */
+  renderPatcher();
+  bind();
+  renderHud();
+  updateHint();
+})();
+</script>
+</body>
+</html>

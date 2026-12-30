@@ -1,0 +1,47 @@
+仓库 D:/my/ce2apk。任务：实现 ValueFormat（进制显示/输入解析）并写主机自测。
+
+只允许改：
+  payload/java/src/com/ce2apk/core/ValueFormat.java
+  payload/java/test/**                （新建）
+  payload/java/test.sh                （新建，跑测试用）
+不要碰 payload/android/**、payload/native/**、tools/**、core/**，也不要改 Native.java。
+
+先读：
+  payload/java/src/com/ce2apk/core/ValueFormat.java   ← 现在是抛 UnsupportedOperationException 的桩，签名别改
+  payload/java/src/com/ce2apk/core/Native.java        ← 类型常量 T_I8..T_F64（0..5）
+  docs/03-Payload-载荷.md + docs/01-PRD-总览.md 里关于进制的规则（搜索 "0x" / "进制" / "radix"）
+
+规则（必须逐条实现，且用测试证明）：
+1) format(long raw, int type, boolean hexMode):
+   - 整数类型：raw 是 64 位有符号补码的位模式（小端解码后的无符号 64 位值放在 long 里，
+     即 i8=-1 时 raw 应该是 0xFF 还是 0xFFFF..FF 请自己定义清晰并在 javadoc 写清楚；
+     建议：raw 按「该类型位宽截断后的无符号值」约定，用掩码处理）
+     * hexMode=true  → 输出 "0x" + 大写十六进制（i8: 2 位、i16: 4 位、i32: 8 位、i64: 16 位，补零）
+     * hexMode=false → 输出十进制有符号值（i64 小心 Long.MIN_VALUE）
+   - f32 / f64：**强制十进制**，hexMode 忽略；用合理精度（f32 用 Float.toString 的语义，避免 0.10000000149011612 这种噪声）
+   - 未知 type：抛 IllegalArgumentException
+2) parse(String text, int type, boolean hexMode) → Double or null:
+   - text 允许前后空白、负号、小数点（浮点）；"0x"/"0X" 前缀一律当十六进制（无论 hexMode）
+   - hexMode=true 且是整数类型：没前缀的输入也当十六进制（键盘里敲 "FF" 就是 255）
+   - 浮点类型：忽略 hexMode，只接受十进制（"0x..." 对浮点返回 null）
+   - 整数越界 → null（i8: -128..127，i16，i32，i64；十六进制输入按无符号位模式解析再按类型宽度校验，
+     例如 i8 的 "FF" → -1，这是 CE 风格，测试要覆盖）
+   - 空串 / 只有负号 / 非法字符 / "1.5" 给整数类型 → null
+   - 浮点：NaN/Infinity 字符串不接受，返回 null；f32 溢出（abs > Float.MAX_VALUE）→ null
+3) typeName(int type) → "i8"/"i16"/"i32"/"i64"/"f32"/"f64"；未知类型抛 IllegalArgumentException
+
+自测（payload/java/test/ValueFormatTest.java，main() 里断言，失败打印并 exit 1，
+最后打印 `ValueFormat 自测：N 通过 / 0 失败`）：
+  - 每种类型 × (hexMode true/false) × (0 / 1 / -1 / max / min / 越界) 都覆盖
+  - 解析往返：format 之后能把值 parse 回来（整数两种情况都要）
+  - f32 0.1 的显示要干净（不要 0.10000000149011612）
+  - 非法输入返回 null 的那些用例
+  - 目标 ≥ 40 条断言
+
+跑法：payload/java/test.sh（用本机 JDK 11 的 javac/java 编译 payload/java/src 的相关类 + test，然后 run）
+  JDK="/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"
+  注意 javac 要 -encoding UTF-8，java 要 -Dfile.encoding=UTF-8
+  必须真跑并贴回显。
+
+完成判定：bash payload/java/test.sh → `ValueFormat 自测：N 通过 / 0 失败`（N>=40）
+最后一段话汇报：规则怎么定的（尤其 hex 输入/负数的约定）、实测回显、遗留。

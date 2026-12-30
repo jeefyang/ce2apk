@@ -1,0 +1,40 @@
+12-29 15:27:20.454 15407 15407 I CE2APK  : [boot] m3_verdict=STABLE m3_result=verdict=STABLE;periodMs=0;changes=0;samples=144;orig=56070726;sentinel=56070727;elapsedMs=300;restore=ok array=56070726
+12-29 15:27:20.460 15407 15407 I CE2APK  : [boot] m3_cancel=1 m3_running=true/false array=56070726
+12-29 15:27:20.994 15407 15407 I CE2APK  : [boot] m4_bytes=3 m4_undo=1 m4_progress=1 m4_cancel=1 verified=true counts=4/4/4 result=-1 idle=-1 array=1144201745
+12-29 15:27:21.018 15407 15407 I CE2APK-GAME: [game] start gold=100 hp=1000
+12-29 15:27:21.050 15407 15407 I CE2APK  : [overlay] mounted mode=DECOR_VIEW
+12-29 15:27:21.727 15407 15407 I CE2APK  : [overlay] panel_shown
+12-29 15:27:21.744 15407 15407 I CE2APK  : [overlay] panel_bounds mode=DECOR_VIEW loc=(0,0) scrim=1080x2340 visible=[0,145][1080,2208] insets=(0,145,0,0) pad=(28,167,28,154)
+12-29 15:27:21.996 15407 15432 I CE2APK  : [boot] m7_writebytes=ok
+12-29 15:27:22.098 15407 15432 I CE2APK  : [boot] m7_unfreeze_all=ok
+12-29 15:27:22.611 15407 15432 I CE2APK  : [boot] m7_probe_periodic=REFILL_PER_FRAME period=0 changes=1 samples=240
+12-29 15:27:22.792 15407 15432 I CE2APK  : [boot] m7_bench next32mb_ms=85.09659999981523 first_all_ms=345.1956 hits=3
+12-29 15:27:28.806 15407 15407 I CE2APK  : [ui] first_scan mode=精确 type=i32 align=4 hex=false val=1000
+12-29 15:27:38.041 15407 15407 I CE2APK  : [overlay] panel_hidden
+12-29 15:27:41.555 15407 15407 I CE2APK  : [overlay] panel_shown
+12-29 15:27:41.575 15407 15407 I CE2APK  : [overlay] panel_bounds mode=DECOR_VIEW loc=(0,0) scrim=1080x2340 visible=[0,145][1080,2208] insets=(0,145,0,0) pad=(28,167,28,154)
+12-29 15:27:49.075 15407 15407 I CE2APK  : [ui] next_scan mode=精确 type=i32 align=4 hex=false val=990
+12-29 15:28:02.439 15407 15407 I CE2APK  : [ui] undo_scan
+12-29 15:28:02.459 15407 15407 I CE2APK  : [ui] scan_undo rc=1 hits=2124 step=0
+12-29 15:28:09.723 15407 15407 I CE2APK  : [ui] next_scan mode=精确 type=i32 align=4 hex=false val=980
+12-29 15:28:27.639 15407 15407 I CE2APK  : [overlay] panel_hidden
+12-29 15:28:36.774 15407 15407 I CE2APK  : [overlay] panel_shown
+12-29 15:28:36.793 15407 15407 I CE2APK  : [overlay] panel_bounds mode=DECOR_VIEW loc=(0,0) scrim=1080x2340 visible=[0,145][1080,2208] insets=(0,145,0,0) pad=(28,167,28,154)
+12-29 15:28:38.540 15407 15407 I CE2APK  : [ui] addr_add addr=0x000000001305FD24 type=i32 val=9999
+12-29 15:28:48.155 15407 15407 I CE2APK  : [ui] freeze_on addr=0x000000001305FD24 type=i32 val=9999 rc=1
+12-29 15:28:48.155 15407 15407 I CE2APK  : [ui] freeze addr=0x000000001305FD24 frozen=true
+12-29 15:28:49.622 15407 15407 I CE2APK  : [overlay] panel_hidden
+12-29 15:29:02.128 15407 15407 I CE2APK  : [overlay] panel_shown
+12-29 15:29:02.143 15407 15407 I CE2APK  : [overlay] panel_bounds mode=DECOR_VIEW loc=(0,0) scrim=1080x2340 visible=[0,145][1080,2208] insets=(0,145,0,0) pad=(28,167,28,154)
+12-29 15:29:11.208 15407 15407 I CE2APK  : [ui] probe_start addr=0x000000001305FD24 type=i32 durationMs=2000 rc=1
+12-29 15:29:13.233 15407 15407 I CE2APK  : [ui] probe_result addr=0x000000001305FD24 type=i32 verdict=REFILL_PER_FRAME samples=952 changes=1 periodMs=0 elapsedMs=2001 restoreOk=true action=freeze
+12-29 15:29:24.107 15407 15407 I CE2APK  : [ui] hex_jump addr=0x000000001305FD24
+12-29 15:29:38.889 15407 15407 I CE2APK  : [overlay] panel_hidden
+12-29 15:29:56.905 15407 15407 I CE2APK  : [overlay] panel_shown
+12-29 15:29:56.928 15407 15407 I CE2APK  : [overlay] panel_bounds mode=DECOR_VIEW loc=(0,0) scrim=1080x2340 visible=[0,145][1080,2208] insets=(0,145,0,0) pad=(28,167,28,154)
+12-29 15:30:08.422 15407 15407 I CE2APK  : [ui] freeze addr=0x000000001305FD24 frozen=false
+12-29 15:30:08.423 15407 15407 I CE2APK  : [ui] unfreeze_all
+12-29 15:30:09.972 15407 15407 I CE2APK  : [overlay] panel_hidden
+12-29 15:30:35.611 15407 15407 I CE2APK  : [overlay] panel_shown
+12-29 15:30:35.626 15407 15407 I CE2APK  : [overlay] panel_bounds mode=DECOR_VIEW loc=(0,0) scrim=1080x2340 visible=[0,145][1080,2208] insets=(0,145,0,0) pad=(28,167,28,154)
+12-29 15:30:37.555 15407 15407 I CE2APK  : [overlay] panel_hidden

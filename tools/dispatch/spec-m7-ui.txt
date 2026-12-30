@@ -1,0 +1,41 @@
+仓库 D:/my/ce2apk。任务：M7 UI 收尾 —— 设置页持久化、无操作自动收球、穿透态、「恢复全部」、反校验提示（Patcher 端）。
+
+只允许改 payload/android/** 和 patcher/android/**。不要动 payload/java/**、payload/native/**、patcher/core/**、core/**、tools/**、docs/**。
+
+先读：
+  payload/android/lib/src/main/java/com/ce2apk/ui/{Panel,FloatingBall,Overlay,ProbePanel,HexView}.java
+  payload/android/lib/src/main/java/com/ce2apk/ui/Panel.java 的「设置」页
+  docs/03-Payload-载荷.md F-701（悬浮球三态：球态/面板态/穿透态）+ 设置页相关
+  patcher/android/ 的 MainActivity（有体检结果区域）
+  patcher/core/src/com/ce2apk/patcher/TamperScan.java  ← 新契约（别人在写实现，你只调用；把最新版原样拷进
+                                                          patcher/android 的 sourceSet 能拿到的地方即可，
+                                                          patcher/android 的 sourceSets 已包含 patcher/core/src）
+
+要做的：
+A) payload/android（载荷 UI）：
+ 1) 设置页 + 持久化（SharedPreferences）：
+    - 0x 开关默认值、扫描类型默认值、对齐默认值、探针时长（默认 2000ms）、自动收球开关（默认开）
+    - 改了就存，重启 app 恢复
+ 2) 无操作自动收球（F-70x）：面板打开后若 N 秒（比如 15s）没有任何触摸 → 自动收起（缩回悬浮球）
+ 3) 穿透态（F-701）：设置页放一个「穿透模式」开关，打开后悬浮球不接收触摸（FLAG_NOT_TOUCHABLE），
+    需要一个恢复方式（比如通知？不行——xxx；就用「3 秒后自动恢复」或者设置页开关）
+    建议：穿透开启后 5 秒自动退出穿透并在面板上提示
+ 4) 「恢复全部」入口：一个按钮 → Native.unfreezeAll() + 清空地址表冻结状态显示，给 Toast
+B) patcher/android（打包器 App）：
+ 5) 反校验提示：体检结果区加一行：把 Selected APK 的 classes*.dex 字节读出来 → TamperScan.scan(dex) →
+    TamperScan.summary(hits) 非空就在体检卡片里用黄字显示「疑似有反校验：<summary>（仅提示，不会自动 patch）」；
+    空就不显示。要在后台线程读，别卡 UI。
+ 6) 设置/持久化不做（那是载荷的）。但要把「打包完 → 结果卡片」错别表述修一下如果有的话（不强制）
+
+真 build：
+  cd D:/my/ce2apk/payload/android && …gradle --no-daemon assembleDebug（JAVA_HOME=jdk21）
+  cd D:/my/ce2apk/patcher/android  && …gradle --no-daemon assembleDebug
+  然后把 payload/app 两端编过 + 截图（能截就截）：
+    - payload：装 patched hello（bash tools/m0/build.sh && bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so）
+      → 设置页截图 m7-settings.png
+    - patcher app：装 app-debug.apk → 主界面截图（如能选到 apk 就选一个，截 m7-patcher-tamper.png）
+  截图放 docs/screenshots/
+最后更新两个 README。
+
+完成判定：两个 gradle build 都成功；有截图或明确说明为什么截不到；真的调用了 Native.unfreezeAll / SharedPreferences / TamperScan。
+最后一段话汇报：文件、回显、截图、没做完的。

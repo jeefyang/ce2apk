@@ -1,0 +1,68 @@
+仓库 D:/my/ce2apk。任务：M6 的**打包器核心流水线**（纯 Java，能在 PC 上跑单测）——把 tools/m0 的 PC 脚本逻辑搬到 Java。
+
+只允许改：
+  patcher/core/src/com/ce2apk/patcher/**   （Patcher.java 已定签名，可加内部类/新文件；Axml、zip、align、sign、selfcheck 自己建）
+  patcher/core/test/**                      （新建，主机单测）
+  patcher/core/test.sh                      （新建）
+  patcher/core/README.md                    （新建）
+不要碰 patcher/core/src/com/ce2apk/patcher/PatcherErrors.java（pi 在写实现，签名别动）、
+payload/**、tools/**、core/**、docs/**。
+
+先读（语义基准，照着搬）：
+  tools/m0/src/com/ce2apk/m0/Axml.java        ← AXML 编辑（字符串池追加 + 资源 ID 升序插入 + 三态 getApplicationName + getPackage）
+  tools/m0/src/com/ce2apk/m0/PatchTool.java   ← zip 手术、策略拒绝、写回自检
+  tools/m0/run.sh                             ← 完整步骤（manifest → dex → so → zipalign → apksigner → 自检）
+  docs/02-Patcher-注入打包器.md               ← F-101..F-114、错误码表、四级自检 F-801..F-804
+
+要做的：
+1) Axml.java（纯 Java，无 Android 依赖）——照 tools/m0 那份搬，包名 com.ce2apk.patcher。
+   迷信点（评审抓过的坑，不要退化）：
+     - 追加属性按 **资源 ID 升序** 插（label(0x01010001) → name(0x01010003) → allowBackup(0x01010280)）
+     - 追加字符串要清 SORTED_FLAG
+     - 资源 map 扩展时补零写 ID
+     - getApplicationName 按 resourceId==0x01010003 取，支持 相对名(.MyApp / MyApp) 按 manifest package 补全
+     - 拒绝 styleCount > 0
+2) Zip 手术（java.util.zip）：
+     - 读 inApk 所有条目 → 写 outApk：去掉 META-INF 旧签名（*.RSA/*.SF/*.MF）、
+       把 payloadDex 写成 classesN+1.dex（按现有 classes*.dex 的数字最大 + 1；不要跟现有重名）、
+       把 payloadSo 写成 lib/<abi>/libutil.so（STORED，ABI 从 ELF e_machine 推：183→arm64-v8a、62→x86_64、40→armeabi-v7a）
+     - **对齐**：自己实现「STORED 条目 4KB（或 16KB）对齐」——写 zip 时给条目加 extra field 填充，
+       让 data offset 满足对齐；*.so 必须 STORED + 对齐，其它条目保持压缩
+       （如果不方便自己写，就调 build-tools 的 zipalign.exe —— 但那是 PC 专用；所以最好自己实现，PC 上再用 zipalign -c 校验）
+3) 签名：优先用 Maven 的 apksig（com.android.tools.build:apksig:8.x 的一个 jar），
+   或者 PC 上直接调 `java -jar $BT/lib/apksigner.jar sign ...`（把 apksigner.jar 路径作为参数/常量注入）。
+   需要一把持久 keystore（patcher/core/test 下放一把测试用 keystore 或者用 tools/m0/ce2apk.jks，
+   storepass/keypass=android，alias=ce2apk）
+   做 v1+v2+v3。
+4) 自检（SelfCheck）：写回后重新读产物，验证：
+   - manifest 可重解析且 application@android:name == com.ce2apk.Boot（patch 后）
+   - classes dex 编号连续且唯一
+   - Boot 类在某个 dex 里存在（class_def 精确匹配，不要只做字节搜索）
+   - lib/<abi>/libutil.so 存在、STORED、data offset 对齐
+   - apksigner verify 通过（能调 apksigner 就调）
+5) 体检（inspect）：返回 Patcher.Inspect
+   - 能注入：返回 injectable=true, code=OK, packageName, appName（没有则 null）, minSdk, abis
+   - 不可注入的判定（code 用 PatcherErrors 的常量）：不是 zip/apk、没 manifest、AXML 坏、
+     appName 是 final 类（要读 dex 的 class_def access flags！这是 M0b 学到的最重要一条）、
+     原包是 split（有 isSplitRequired / multiple APK）、minSdk < 24、没有 classes*.dex
+6) patch(inApk, outApk, payloadDex, payloadSo, Progress cb)：
+   - 按上面顺序做，每步调 cb.onStep(step, total, label)
+   - 任一步失败：返回 PatchResult(ok=false, code=..., message=PatcherErrors.message(code), advice=PatcherErrors.advice(code))，
+     并确保 outApk 不残留（删掉）
+   - 成功：返回 ok=true
+   ⚠️ PatcherErrors 的实现在 pi 那边（现在是抛 UnsupportedOperationException 的桩）——你调它的 message/advice 没问题，
+     但单测里它可能还是桩。为了能测：你的单测断言 code，别断言 message 字符串内容。
+7) 单测（patcher/core/test/PatcherTest.java + test.sh）：
+   - 用现有夹具 tools/m0/fixtures/hello.apk（正向）、custom.apk（自定义 Application，非 final，动态）、hermit-27.2.0.apk（final → 必须被拒，code=ERR_FINAL_CLASS）
+   - 用 tools/m0/build/payload.dex（或 payload/java 自己编译）和 payload/native/out/libscan-x86_64.so
+   - 正例：inspect(hello.apk).injectable == true；patch(hello.apk → out.apk) 成功；
+     然后用 PC 工具校验：zipalign -c -P 16 4 out.apk 通过、apksigner verify out.apk 通过、
+     aapt2 dump xmltree 能看到 com.ce2apk.Boot
+   - 反例：hermit → inspect.injectable == false 且 code == ERR_FINAL_CLASS；非 zip 文件 → ERR_NOT_APK
+   - 断言 ≥ 25 条，失败 exit 1，最后打印 `Patcher 自测：N 通过 / 0 失败`
+   - 跑法：bash patcher/core/test.sh（JDK11 javac/java，-encoding UTF-8）
+   - 必须真跑，贴回显
+8) 写 patcher/core/README.md：模块结构、怎么跑、对齐怎么做、实测回显、限制
+
+完成判定：test.sh 打印 N 通过 / 0 失败；产出的 out.apk 真的被 zipalign -c 和 apksigner verify 接受。
+最后一段话汇报：文件、回显、限制。

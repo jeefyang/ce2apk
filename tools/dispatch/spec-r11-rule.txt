@@ -1,0 +1,45 @@
+仓库 D:/my/ce2apk。任务：实现 RuleSet（规则系统 M8/F-1001）与 CwCheat（F-1003）两个纯 Java 工具 + 主机自测。
+
+只允许改：
+  payload/java/src/com/ce2apk/core/RuleSet.java
+  payload/java/src/com/ce2apk/core/CwCheat.java
+  payload/java/test/**（新增测试文件）
+  payload/java/test.sh（把新测试加进去；原五套不要破坏）
+
+先读这两个桩（签名/字段别改，可加方法）+ payload/java/test.sh + 现有测试的写法（ValueFormatTest.java）。
+
+RuleSet 规则：
+  parse(text)：
+    - 每行一条规则，`#` 开头（或空行）跳过
+    - 形如 `name=金币;anchor=region;value=[anon:dalvik-main space];type=i32;offset=0x1A4`
+    - 键名大小写不敏感也行（自己定，写清楚）；值里允许包含空格（例如 region 名带空格）
+    - 缺 name / anchor / value / type 任一项 → 那行非法，跳过
+    - anchor 不在 region/module/fingerprint/manual 里 → 非法行
+    - type 必须是 i8/i16/i32/i64/f32/f64（对应 Native 的 T_*），否则非法行
+    - offset 十进制或 0x 十六进制、可为负（凌 "-0x10"）；解析不出 → 非法行
+    - 整份文本里一条合法规则都没有 / text 为 null/空 → 返回 null
+  toText()：导出成同样格式（含 `name=...` 顺序稳定：name;anchor;value;type;offset），parse(toText()) 能读回同样内容
+  size() / get(i)
+  resolve(rule, regionName, base):
+    - anchor=region：regionName 为 null 或与 value 不相等（区分大小写）→ -1；否则 base<0 → -1；否则 base+offset
+    - anchor=module/fingerprint/manual：base<0 → -1；否则 base+offset
+    - offset 可为负；结果可能溢出？用 long 正常加（不要抛异常）
+
+CwCheat 规则：
+  parse(text)：
+    - 每行取前两个十六进制 token（可带 0x），其它 token 忽略（`;` 后注释也算）
+    - 第一个 token 的最高十六进制位 = codeType：0/1/2 认识（分别 8/16/32 位写），其它 → 该行跳过
+    - address = 第一个 token 去掉类型位（即 & 0x0FFFFFFF）；value = 第二个 token & 0xFFFFFFFF
+    - 非法行跳过；全都不认识 / null / 空 → 返回 null
+  relativeOffset(c, baseAddr) = c.address - baseAddr
+  byteWidth(codeType)：0→1，1→2，2→4，其它→0
+
+自测（新建 RuleSetTest.java / CwCheatTest.java，各 N >= 25，打印
+`RuleSet 自测：N 通过 / 0 失败` / `CwCheat 自测：N 通过 / 0 失败`，失败 exit 1）：
+  RuleSet：正常行 / 注释 / 空行 / 缺项 / 非法 anchor / 非法 type / 负 offset / 大 offset /
+           多条混合 / toText→parse 往返 / resolve 各种 anchor + base<0 + region 不匹配 / 空文本→null
+  CwCheat：三种 codeType / 带 0x 不带 0x / 大小写 / 多行 / 跳过非法 / 相对偏移（含负数）/ byteWidth
+           / value 截断到 32 位 / 地址掩码 0x0FFFFFFF
+
+跑法：bash payload/java/test.sh → 七套测试都过（原五套 + 新两套）。
+最后汇报：规则细节、回显。

@@ -1,0 +1,17 @@
+仓库 D:/my/ce2apk。**只读审查，不改文件。** 你是顶级 Java/Android 工程师。审上一轮修复后的 Java 代码。
+
+范围：
+  patcher/core/src/com/ce2apk/patcher/**（Patcher/Axml/ApkZip/Signer/SelfCheck/PatcherErrors/TamperScan）
+  payload/java/src/com/ce2apk/core/**（Native 契约、ValueFormat、HexCodec、ProbeResult、BytesPattern、StepInfer、RuleSet、CwCheat）
+  payload/java/src/com/ce2apk/Boot.java
+
+背景：上一轮修过 Boot 冒烟（改成只调 native selfTest）、ABI 冲突体检、ZIP 预算、Axml 字符串池 long 校验、
+minSdk 解析、dex 序列体检、ProbeResult restoreOk；本轮又加了 RuleSet/CwCheat 与 3 个 long JNI 契约。
+
+重点：
+  1. 修复是否引入新问题（ABI 判定的边界、预算计数的溢出、Axml 校验是否误杀合法包、Boot 是否还能满足 verify 契约）
+  2. RuleSet / CwCheat 的边界（负 offset、溢出、异常输入、大小写、往返）
+  3. i64 经 double 的问题还剩哪些路径（ValueFormat / freeze / scanFirst 等），要不要改、怎么改最小
+  4. zip entry 名路径穿越（../）、zip bomb、重复条目、签名后产物校验
+
+输出（worker_done 报告，最多 10 条，P0/P1/P2）：[P?] 标题 / 位置 / 问题 / 证据 / 修法。没问题的模块一句话说清楚。

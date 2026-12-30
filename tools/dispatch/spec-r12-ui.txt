@@ -1,0 +1,24 @@
+仓库 D:/my/ce2apk。任务：M8 结构体视图（UI）+ IL2CPP 探测结果显示 + 快照按钮。
+
+只允许改 payload/android/**。不要碰 payload/java/**、payload/native/**、patcher/**、core/**、tools/**、docs/**。
+
+先读：
+  payload/java/src/com/ce2apk/core/Native.java（末尾新加：il2cppProbe / snapshotSave / snapshotLoad）
+  payload/java/src/com/ce2apk/core/StructLayout.java（guessFieldOffsets / describeRecord —— 别人在写实现，
+    把最新 Native.java 与 StructLayout.java 原样拷进 payload/android/lib/src/main/java/com/ce2apk/core/）
+  payload/android/lib/src/main/java/com/ce2apk/ui/Panel.java, HexView.java
+
+要做：
+1) 结构体视图（从「内存 / HexView」进入）：
+   - 在 HexView 或地址表加一个入口「结构体」：给定起始地址 + 步长（默认用 StepInfer 推断或让用户输入）
+     + 条数（默认 8）+ 类型（i32 等）
+   - 用 Native.readBytes 读 stride*count 一块；用 StructLayout.guessFieldOffsets 找字段偏移；
+     用 StructLayout.describeRecord 每行显示一条记录的字段（或表格：行=记录，列=字段偏移）
+   - 结果面板显示，可翻页或滚动
+2) 设置页或状态条显示 IL2CPP 探测：启动时调 Native.il2cppProbe()，非空就在诊断条显示「IL2CPP：<结果>」，空就不显示
+3) 快照按钮（可选）：地址表附近加「存快照」/「读快照」小按钮，调 snapshotSave/Load（路径放 getCacheDir()）
+4) 必须：gradle assembleDebug 成功；tools/m0 build+run+verify PASS；截一张结构体视图的图 docs/screenshots/m9-struct.png
+   （如果 native 那边 insufficient，用合成数据/已有地址跑）
+5) 更新 payload/android/README.md
+
+最后汇报：文件、build 回显、截图、遗留。

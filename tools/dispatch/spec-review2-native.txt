@@ -1,0 +1,22 @@
+仓库 D:/my/ce2apk。**只读审查，不改文件。** 你是顶级系统/安全工程师。这一轮审「上一轮修复之后」的 native 代码。
+
+范围（只审这些）：
+  payload/native/*.c/.h（util、jni_core、jni_scan、scan_session、probe、maps、mem_io、bench*、lifecycle.h）
+  core/c/ce2apk_core.c/.h（含上一轮新加的 long 入口和 SAME 位图优化）
+
+背景：上一轮（审查 run_f5815fac869e → 修复 run_7a532f6f7ecb）修过：
+  process_vm_readv/writev 快照、全局写锁 + 8 槽探针区间、探针条件回滚（restore=conflict）、
+  取消带 generation、JNI_OnUnload join、maps 每次独立分配、UTF-8 转义、空结果不冲 undo、整数/浮点非法参数校验；
+  本轮又加了 long 精确入口 + 整数 SAME 分页比较 + 幸存位图。
+
+重点看：
+  1. 上一轮修复本身有没有引入新 bug（锁顺序/递归锁/死锁、区间占位泄漏、generation 比较、join 死锁、
+     process_vm_readv 返回值处理、iv 截断、buf 大小）
+  2. 位图 / 分页 SAME 优化：边界（区域长度不是 4 倍数、last page 不满）、位图与候选表一致性、
+     undo 快照一致性、内存量
+  3. long 入口：i64 传参、超范围、浮点类型走 long 入口时的语义、和 double 版本是否一致
+  4. 还没修的：SIGSEGV/SIGBUS 兜底（有没有必要做、怎么做安全）、性能数字是否可信
+
+输出（worker_done 报告，最多 10 条，按严重度 P0/P1/P2）：
+  [P?] 标题 / 位置 文件:行号 / 问题 / 证据（贴代码）/ 修法
+  不要空话；没问题的模块就一句话说清楚"已看没问题"。

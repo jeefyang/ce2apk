@@ -1,0 +1,41 @@
+仓库 D:/my/ce2apk。任务：实现 TamperScan（反校验指纹扫描，F-901）+ 主机自测。
+
+只允许改：
+  patcher/core/src/com/ce2apk/patcher/TamperScan.java
+  patcher/core/test/TamperScanTest.java
+  patcher/core/test_tamper.sh
+不要碰 patcher/core/src/ 下其它文件（Patcher、PatcherErrors、Axml…）、patcher/core/test.sh、其它任何目录。
+
+先读：patcher/core/src/com/ce2apk/patcher/TamperScan.java（桩，签名/字段别改）+ docs/02 的 F-901。
+
+要做的：
+1) scan(byte[] blob)：
+   - 在 blob 里按 ASCII 子串检索关键词表（大小写不敏感），关键词分 6 类：
+       SIGNATURE： "getPackageInfo"、"GET_SIGNATURES"、"GET_SIGNING_CERTIFICATES"、"signature"、"Signature"
+       HASH：      "MessageDigest"、"SHA-256"、"getInstallerPackageName"、"APK"（太泛了，别用 "APK"）
+       DEBUG：     "isDebuggerConnected"、"waitingForDebugger"、"TracerPid"、"ro.debuggable"、"android.os.Debug"
+       EMULATOR：  "goldfish"、"ranchu"、"qemu"、"ro.kernel.qemu"、"Build.FINGERPRINT"、"generic_x86"
+       HOOK：      "de.robv.android.xposed"、"XposedBridge"、"frida"、"frida-gadget"、"re.frida.server"
+       ROOT：      "su"（太短，别用）→ 用 "RootBeer"、"test-keys"、"magisk"、"superuser"、"busybox"
+     （上面每类挑合理的几个，别把过短的串放进去 —— 太短会大量误报）
+   - 返回 hit 数组：每个关键词最多一条 Hit（kind、keyword、count=出现次数），按 count 降序；
+     同一 kind 内按 count 降序；同 count 时按首次出现位置升序（随便定个稳定顺序即可，测试里写清楚）
+   - blob 为 null/空 → 长度 0 的数组
+   - 大小写不敏感匹配（在字节层面：A-Z 折算成小写再比），不要用 new String(blob)（编码会炸、内存翻倍）
+2) summary(Hit[] hits)：
+   - null 或空 → ""
+   - 非空 → "签名校验(getPackageInfo×3) · 调试检测(TracerPid×1)" 这种形式（kind 用中文名，最多列 3 个）
+     中文名自己定：SIGNATURE→签名校验，HASH→APK 自哈希，DEBUG→调试检测，EMULATOR→模拟器检测，
+     HOOK→Hook 检测，ROOT→root 检测，未知→用原 kind
+3) 自测（TamperScanTest.java，main 断言，最后打印 `TamperScan 自测：N 通过 / 0 失败`，N >= 30）：
+   - 每条关键词都能在构造的 blob 里被扫到（大小写混合都测）
+   - 出现次数正确（构造 "frida...frida...frida"）
+   - 排序：count 降序
+   - 无命中 → 长度 0；null/空 → 长度 0
+   - 关键词不能被拆开匹配到（比如把 "frida" 拆成 "fri" + "da" 拼起来不算）
+   - summary：空 → ""；非空包含中文名；>3 类时最多 3 个
+   - 用真实 dex（D:/my/ce2apk/tools/m0/build/payload.dex 存在就用；不存在就跳过这条）跑一遍，断言不会抛异常
+4) 跑：bash patcher/core/test_tamper.sh（JDK11，javac -encoding UTF-8），必须真跑贴回显
+
+完成判定：test_tamper.sh 打印 N 通过 / 0 失败（N>=30）。
+最后一段话汇报：关键词表怎么定的、回显。

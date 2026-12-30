@@ -1,0 +1,28 @@
+仓库 D:/my/ce2apk。任务：按第二轮 UI 审查（antigravity `ctx_35850538aaf5`，0 P0 / 6 P1 / 4 P2，报告在
+C:/Users/Administrator/AppData/Roaming/orca/chat-scratch/559c5fdb5e076325eff1d379ff2a4097/ui_audit_report.md，你读过）修复。
+
+只允许改：payload/android/**、patcher/android/**。不要碰 payload/java/**（那份 Native.java 别人会加 freezeLong 声明 ——
+你先按「payload/java 那份里的最新签名」同步到 payload/android 的 core 拷贝；如果还没加 freezeLong，你自己也在
+payload/android 那份里加上同签名并注释说明来源；但不要动 payload/java 那份）。
+同样不要碰 payload/native/**、patcher/core/**、core/**、tools/**、docs/**。
+
+要修（对应审查编号）：
+[P1] 探针临时解冻的僵尸冻结 + 竞态（Panel）：解冻→探针→恢复 之间用户删除/清空/切冻/面板 detach 会留下无主冻结或采样污染
+     → 记录「临时解冻」状态；期间禁用该行的冻结切换；结束时只在行仍存在且用户没手动改过冻结的情况下恢复；detach/clear 时清理。
+[P1] DECOR_VIEW / WINDOW_MANAGER_APP 切后台回前台后面板状态机撕裂（Overlay）→ 统一在 onResume/onPause 同步状态。
+[P1] 步进器：队列堆积过冲、先写后冻竞态、i64 冻结丢精度、ViewHolder 复用串地址
+     → 步进时合并/丢弃过期任务；冻结同步改为「写值后按新值重新 freeze」；整数冻结改用 Native.freezeLong（若已声明）；
+       行绑定用 tag/地址校验，别复用错行。
+[P1] executeSafe/executeIoSafe 静默吞异常导致锁死 → 加 try/catch + finally 清理 busy 标志 + 日志/Tost。
+[P1] 小屏横/竖屏键盘裁剪、ProbePanel 压扁内容区、HexView 横向溢出 → 布局自适应（改成可滚动 / 限制高度 / 换行）。
+[P1] 平板满屏拉伸 & DECOR_VIEW 分屏误用物理屏尺寸 → 用窗口实际 bounds，给面板最大宽度。
+[P2] Keypad 退格长按 postDelayed 无 detach 清理 → onDetachedFromWindow 里 removeCallbacks。
+[P2] API 24-25 调用 Long.parseUnsignedLong 等 API 26 方法（ValueFormat/RuleSet/CwCheat 的 android 拷贝）
+     → 换成手写解析（不要用 Long.parseUnsignedLong）。
+[P2] 地址表整表重建视图、跨线程非 volatile 写入、destroy() 主线程同步取消探针 → 局部刷新 / volatile / 异步取消。
+[P2] Patcher MainActivity SAF 缓存只增不删、ShizukuInstaller 销毁后仍继续执行 → 清理旧缓存 + 中断检查。
+
+必须：两个 gradle 都 BUILD SUCCESSFUL；改完至少修完 P1 全部，P2 尽量；跑一下真机（模拟器在跑）验证重点路径 + 截图；
+       更新两个 README。
+
+最后汇报：修了哪些条、build 回显、截图、遗留。

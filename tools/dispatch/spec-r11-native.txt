@@ -1,0 +1,33 @@
+仓库 D:/my/ce2apk。任务：两个 —— (A) 精确 64 位整数传参；(B) scanNext 性能优化（稀疏化/位图）。
+
+只允许改：payload/native/**、core/c/**。不要碰 payload/java/**（Native.java 已加好 3 个新签名，你只实现）、
+payload/android/**、patcher/**、tools/**、docs/**。
+
+A) 精确 64 位整数（新增 3 个 JNI 方法，见 payload/java/src/com/ce2apk/core/Native.java 末尾）：
+   long scanFirstLong(int type, int align, int mode, long v1, long v2)
+   long scanNextLong(int mode, long v1)
+   int  writeLong(long addr, int type, long value)
+   要求：
+   - 内部不要转 double（i64 会丢精度）。core/c 的引擎是 double 参数 —— 你可以在 core/c 里加
+     ce2_engine_first_long / ce2_engine_next_long / ce2_engine_write_long 之类的入口（不要破坏现有 double 版本的行为和测试），
+     或者内部用「double 无法精确表示时用 int64 比较」的路径。**不许改坏 core/c 现有 64 条测试**。
+   - scanFirstLong/scanNextLong 的 type 是浮点类型时：怎么做自己定，但要在 README 写清楚（例如先舍入到 float/double）。
+   - writeLong 的越界/溢出校验与 write 一致。
+
+B) scanNext 性能（文档 M4 验收：稀疏候选 ≤1万 时 ≤20ms；我们实测 8.39M 候选 84.6ms 超了）：
+   - 现状：候选表是 (int64 off, uint64 raw) 两条平行数组，scanNext 逐条读内存比较。
+   - 做一个**位图/稀疏**改进，任选其一（选你做起来最稳的）：
+     (i) 「幸存位图」：对 32MiB 满候选这种，一次扫描的候选可以位图表示（每 4 字节一个 bit → 8.39M 位 = 1MB），
+         然后 scanNext 只遍历位图里的 1 位（稀疏），或者位图桶已空就整桶跳过
+     (ii) 只优化遍历：把候选按页（4096）排序/分桶，scanNext 时按桶遍历，减少 cache miss；
+   - 目标：8.39M 候选的 scanNext 从 84.6ms 降到尽可能低（最好 ≤20ms）；就算达不到也如实记录。
+   - 用 bench_next.c / bench.c 重新量，把前后数字写进 payload/native/README.md
+   - 注意：现有的 scanFirst/scanNext/scanUndo/resultAddrs 的语义不能变（undo 一层、候选序不变）。
+
+约束与验收：
+  - bash payload/native/build.sh 三 ABI 通过
+  - bash core/c/build_host.sh 通过（64/0，ASan 通过）
+  - 模拟器 verify PASS：bash tools/m0/build.sh && bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so && bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+  - README 记录：新接口、性能数字前后对比、限制
+
+最后汇报：改了什么、回显、性能数字。

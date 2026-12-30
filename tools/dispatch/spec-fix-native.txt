@@ -1,0 +1,56 @@
+仓库 D:/my/ce2apk。任务：按刚才的 native 审查（codex `ctx_b4671c130cd7`）修 P0 + P1 + 部分 P2。
+
+只允许改：payload/native/**、core/c/**。
+不要碰 payload/java/**（Native.java 的签名不能变；Boot.java 别人在改）、payload/android/**、patcher/**、tools/**、docs/**。
+
+要修（按优先级）：
+
+【P0】maps 检查后直接解引用 → 可能 SIGSEGV/SIGBUS
+  - 现在 scan_session.c / probe.c / jni_scan.c 是「查 maps → 直接拿指针读/写」。
+  - 改成用内核通道：读用 process_vm_readv 复制到独立快照再扫描（分块分批，不要把整段复制到堆爆内存），
+    写用 process_vm_writev；两者失败（-1/短传输）按失败路径处理（跳过该区域/该值，绝不崩）。
+  - 如果 process_vm_readv 被 seccomp 禁用（返回 EPERM/ENOSYS），退回到「先 mincore 再读」的旧路径并打一条日志说明降级。
+  - 说明：probe.c 已经用了 process_vm_readv —— 把它提取成公共函数给扫描/写入复用。
+
+【P1-1】探针 / 冻结 / 普通写 三个锁域不协调 → 改同一把锁或者「区间占位表」：
+  探针期间把 [addr, addr+size) 标记为保留：这期间 freeze() 拒绝该地址、writeBytes 冲突区间返回 0、scan 写同步。
+  过简做法：在 scan_session 里用一把全局 mutex 保护「写入类」操作（freeze 写回、write、writeBytes、探针写哨兵/回滚），
+  并且加一个「正在探测区间」数组（最多 8 个），探针开始时登记，结束时清掉；freeze/write 遇到重叠就拒绝。
+
+【P1-2】探针无条件回滚会覆盖宿主新值：
+  - 只在这些情况写回原值：当前值 == 哨兵（说明宿主的原值被我们改的还没被覆盖过）；
+    若当前值 == 原值（说明宿主自己写回去了）→ 什么都不做；
+    其它值 → 不写回，verdict 记成 REFILL_OTHER 且 restore 字段写 "conflict"（或 fail），并在 README 说明。
+    注意：这改变了「无条件恢复」的旧行为 → 更新 README + 说明语义。
+
+【P1-3】扫描线程长期持锁阻塞 UI（clear/undo 查询 与整次扫描串行）：
+  - 让 clear/undo/resultCount 在扫描进行中不要阻塞等待：扫描进行时它们返回一个「忙」的语义（resultCount 返回当前已提交的旧值或 -1？——选定一个并写清楚），
+    或者把状态修改排队。你自己选最简单的正确实现，只要 UI 不会被卡住，且取消入口（scanCancel）永远能进。
+
+【P1-4】取消跨轮误伤下一次扫描：
+  - 给每次扫描一个代号（generation），取消时把「代号 + CANCELLED」打包进同一个原子/加锁状态；
+    旧扫描结束后取消不生效（返回 0）。
+
+【P1-5】库卸载（JNI_OnUnload）没停后台线程：
+  - 保存 pthread_t（不要 detach 就完事），卸载时置停止标志、广播条件变量、取消探针，join 然后释放。
+
+【P1-6】maps 枚举用静态共享数组 → 并发 JNI 调用数据竞争：
+  - 改成每次调用各自分配（或加锁 + 拷贝），不要在共享 static 上填。
+
+【P1-7】maps 名字可能是非法 UTF-8 → NewStringUTF 可能 CheckJNI 崩；JNI 分配失败后还继续调用：
+  - 用 NewString(UTF-16) 或者把非 ASCII 字节转义成 \xNN；检查每条 JNI 调用后的 ExceptionCheck，失败清理返回 null。
+
+【P2 能做就做】
+  - 空结果扫描别把有效 undo 覆盖（只在 current 非空时替换 undo）
+  - 整数复扫 / BETWEEN 上界：非有限/小数参数拒绝（对齐 core Java 的语义）
+  - 浮点 INC_BY/DEC_BY：参数非有限 / F32 溢出 → 拒绝，别用 inf 算容差
+  - 冻结每轮只解析一次 maps（别每个条目都 fopen 一遍）
+
+约束：
+  - 不要改 Native.java 的签名（只改内部实现）
+  - 改完必须：bash payload/native/build.sh（三 ABI）通过；bash core/c/build_host.sh 通过（60/0 或更多）；
+    模拟器 verify：bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so && bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+    （如果 Boot.java 正被别的 worker 改导致编译失败，就只做 build + core/c 测试 + 等你下一轮再 verify；在汇报里说清楚）
+  - 在 payload/native/README.md 里记：改了什么、降级路径、已知风险残留（process_vm_readv 也不是万能的等等）
+
+最后汇报：修了哪几条（对应审查编号）、测试回显、还剩哪些没修。

@@ -1,0 +1,32 @@
+仓库 D:/my/ce2apk。任务：M8 的 IL2CPP 探测（F-206）与 M4 的快照（F-312, mmap 文件 + 零页留洞）。
+
+只允许改：payload/native/**、core/c/**。不要碰 payload/java/**（Native.java 已加 3 个新签名，你实现）、
+payload/android/**、patcher/**、tools/**、docs/**。
+
+契约（payload/java/src/com/ce2apk/core/Native.java 末尾）：
+  String il2cppProbe()
+  long   snapshotSave(String path)
+  long   snapshotLoad(String path)
+
+要求：
+1) il2cppProbe()：用 dlsym(RTLD_DEFAULT, "il2cpp_domain_get") / "il2cpp_class_from_name" / "il2cpp_field_get_offset" 等
+   探测（dlopen 空句柄 + dlsym），找到就返回 "il2cpp"，没找到返回 ""。别崩，别缓存有问题。README 说明局限
+   （libil2cpp.so 被 RTLD_LOCAL 加载时 dlsym(RTLD_DEFAULT) 找不到 —— 如实写）。
+2) 快照：
+   - snapshotSave(path): 把当前候选集（addr+raw，按当前 type/align 会话）写成文件。
+     用 open/ftruncate/mmap 写（mmap 文件），全零的整页（4096 字节）用 ftruncate 的洞即可 —— 即
+     「写的时候跳过全零页不写，但文件大小照样扩到」的稀疏文件。格式自己定（文件头带魔数 + 版本 + type/align +
+     条目数，然后条目数组）。
+     ⚠️ maps 上没有新页会怎样？mmap 分配后会读到 0；只要 ftruncate 到总大小，跳过写 0 页即可。
+   - snapshotLoad(path): 读文件头校验魔数/版本/type/align，把条目装进当前扫描会话的候选（替换当前），
+     返回条目数；文件不对/格式错/不算合法 → -1（不要崩）。
+   - 用 native malloc 或 mmap 存快照条目（不要放 Java 堆）。
+3) 冒烟（必须真跑）：Boot 里（若有冒烟位）或直接写一个设备烟测：跑一次 scanFirst（hello 里找个小值）→
+   snapshotSave("/data/data/com.ce2apk.hello/cache/ce2apk_snap.bin") → 记下条目数 →
+   scanNext 或 clear 之后再 snapshotLoad → 返回同样条目数 → 打印 [boot] m8_snap=...
+   如果不能放 cache（app 目录可写）就用 /data/local/tmp/。
+   还有 il2cppProbe() 在 hello 里应该是 ""；打印 [boot] m8_il2cpp=<空串或...>。
+4) 验收：三 ABI build OK；core/c 64/0；模拟器 verify PASS；README 记录。
+   如有不能在设备上跑的，如实说明。
+
+最后汇报：改了什么、回显、限制。

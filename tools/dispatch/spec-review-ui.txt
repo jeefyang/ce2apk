@@ -1,0 +1,22 @@
+仓库 D:/my/ce2apk。**只读代码审查，不改任何文件。** 你是顶级 Android UI/交互工程师，审这两个 Android 模块的 UI 代码。
+
+审查范围：
+  payload/android/lib/src/main/java/com/ce2apk/**（ui/*.java 约 5600 行）
+  patcher/android/app/src/main/java/com/ce2apk/patcher/**（MainActivity 等）
+
+关注：
+  1. 真机 bug：线程（主线程做 IO/扫描？Handler 泄漏？Activity 销毁后还 post？）、
+     WindowManager 泄漏 / View 未移除、Context 泄漏、屏幕旋转/切后台行为、触摸事件与游戏冲突
+  2. 布局：面板在 4.7"~6.7" 屏、横屏、挖孔/刘海/手势条下的边界（padding、insets、裁切、软键盘不出现是设计但别的位置别被挡）
+  3. 状态机：面板开/合、球态、穿透态、探针轮询、扫描中取消、自动收球、多个 tab 切换时的状态残留和内存增长
+  4. 可用性：触摸目标 < 44dp 的地方；文案误导（比如探针在冻结地址上仍显示"每帧重算"）
+  5. 内存/性能：ListView 适配器里的 repeated new、每 500ms 刷新触发的分配、大列表滚动卡顿
+
+输出格式（直接发 worker_done 报告）：
+  逐条：
+  [P0/P1/P2] 标题
+  位置：文件:行号
+  问题：
+  证据：贴那一小段代码
+  修法：
+  最多 12 条，按严重度排；P2 最多 4 条。不要空话。

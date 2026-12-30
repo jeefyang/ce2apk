@@ -1,0 +1,17 @@
+== device: sdk_gphone_x86_64  sdk=30  page=4096
+== install
+Success
+Install command complete in 145 ms
+== clear logcat + launch
+== pid: 26978
+== CE2APK 日志:
+   --------- beginning of main
+   12-30 02:03:57.345 26978 26978 I CE2APK  : [boot] attach_enter
+   12-30 02:03:57.345 26978 26978 I CE2APK  : [boot] so_loaded
+   12-30 02:03:57.345 26978 26978 I CE2APK  : [boot] application_created
+   12-30 02:03:57.347 26978 26978 I CE2APK  : [boot] m9_sigguard=true
+   12-30 02:03:57.347 26978 26978 I CE2APK  : [boot] m9_guard_fault=ok
+   12-30 02:03:57.347 26978 26978 I CE2APK  : [boot] m8_il2cpp=
+   12-30 02:03:58.092 26978 26978 I CE2APK  : [boot] m8_snap=3/3/3 inc=1 sparse=40960/69632 PASS
+   12-30 02:03:58.107 26978 26978 I CE2APK  : [hello] MainActivity onCreate
+PASS: 进程存活 + 所需 boot 日志都在

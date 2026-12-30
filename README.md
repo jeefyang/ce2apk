@@ -1,0 +1,56 @@
+# CE2APK — 注入式安卓内存修改工具
+
+> 无 root、同进程注入的安卓内存修改器，工作流对标 Cheat Engine / 金山游侠。
+> 目标场景：非联网的模拟器（GBA / PSP）与单机游戏（Unity / 原生 / Godot）。
+
+当前版本：**v0.7.0**（版本号与更新描述见 [`CHANGELOG.json`](CHANGELOG.json)）
+
+## 仓库结构
+
+| 目录 | 内容 |
+|---|---|
+| `docs/` | 产品/技术文档（00–09 与评审记录），入口：`docs/00-README.md` |
+| `patcher/core/` | 手机端打包器核心（纯 Java）：AXML 编辑 / dex 注入 / ZIP 重写 / 对齐 / 签名 / 反校验 |
+| `patcher/android/` | 打包器 Android App（Gradle，纯代码 UI，含「版本记录」更新日志页） |
+| `payload/native/` | 注入载荷 `libscan-*.so`：进程内存读写 / 扫描会话 / 冻结 / 探针 / 快照 |
+| `payload/java/`、`payload/android/` | 注入载荷 Java 层与游戏内悬浮面板（搜索 / 地址表 / 内存 / 设置） |
+| `core/` | 扫描引擎语义基准（Java）与 C 移植 |
+| `prototype/` | 单文件 HTML 交互原型 |
+| `tools/m0/` | PC 侧打补丁工具与测试夹具 |
+| `dist/` | 可直接安装的测试包（`CE2APK-Patcher-debug.apk`、`CE2APK-Game-arm64-test.apk`） |
+
+## 版本追踪
+
+每个版本的版本号和更新描述统一记录在根目录 [`CHANGELOG.json`](CHANGELOG.json)：
+
+```json
+{
+  "version": "0.7.0",
+  "versionCode": 2,
+  "releases": [
+    { "version": "0.7.0", "date": "2026-12-30", "title": "…", "notes": ["…"] }
+  ]
+}
+```
+
+- 构建打包器 App 时，Gradle 直接读取 `CHANGELOG.json` 写入 `versionName` / `versionCode`，并把文件同步到 APK 的 `assets/changelog.json`，无需改两处。
+- App 内「5. 版本记录（更新日志）」卡片会列出全部版本号与更新描述，按版本号从新到旧排序，并标出当前安装版本。
+- 发新版本：在 `releases` 里加一条、把顶层 `version` / `versionCode` 同步改掉，然后构建即可。
+
+## 构建
+
+```bash
+# 打包器 App（需要 JDK 21 + Android SDK 35 + Gradle 8.11.1）
+cd patcher/android && gradle assembleDebug
+
+# 主机自测
+bash patcher/core/test.sh
+bash patcher/core/test_errors.sh
+bash patcher/core/test_version.sh
+```
+
+## 文档
+
+- 总览与文档索引：[`docs/00-README.md`](docs/00-README.md)
+- 当前状态快照：[`docs/08-当前状态.md`](docs/08-当前状态.md)
+- 模拟器测试报告：[`docs/09-模拟测试报告.md`](docs/09-模拟测试报告.md)

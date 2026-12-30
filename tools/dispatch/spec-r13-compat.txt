@@ -1,0 +1,28 @@
+仓库 D:/my/ce2apk。任务：**真目标 APK 兼容性测试**（M7 验收）+ 把小问题顺手修掉。
+
+只允许改：patcher/android/**、payload/android/**（UI 小修）以及新建 compat/report.md。
+不要碰 payload/native/**、payload/java/**、patcher/core/**、core/**、tools/**。
+
+素材（我下好了，在仓库里）：
+  compat/apks/ppsspp.apk     （PPSSPP 1.17.1，37 MB，ABI: arm64-v8a/armeabi-v7a/x86_64，1 个 dex）
+  compat/apks/retroarch.apk  （RetroArch 1.19.0，168 MB，ABI: arm64-v8a/armeabi-v7a/x86/x86_64，1 个 dex）
+  tools/m0/fixtures/{hello,custom,game,hermit-27.2.0}.apk
+模拟器在跑（emulator-5554，Android 11 x86_64）。
+
+要做：
+1) 对每个真 APK 跑「体检」，看结论（用 tools/m0 的 run.sh 或 patcher/core 的 Patcher.inspect —— 你在 android 那个 App 里点也行）：
+   bash tools/m0/run.sh compat/apks/ppsspp.apk out/ppsspp-patched.apk payload/native/out/libscan-x86_64.so
+   记录：能否注入 / 拒绝原因 / 命中哪个错误码 / appName / minSdk / abis
+   ⚠️ x86_64 的 .so 只有 x86_64 版：多 ABI 包（arm64+armeabi+x86_64）会被 ABI 全覆盖检查拒绝（上一轮加的），
+      看看实际会返回什么，是 ERR_ABI_MISMATCH 还是别的；如果因为「单 so 不能覆盖多 ABI」被拒 —— 这正是我们想要的行为
+      （要记录：真包是多 ABI 的，所以单 ABI 注入被拒，这是已知限制）。
+      如果你能想办法让它编出多 ABI（比如 payload/native/out 下有 armeabi-v7a、arm64-v8a 的 libscan-*.so：
+      out/ 下确实有 libscan-armeabi-v7a.so / libscan-arm64-v8a.so / libscan-x86_64.so），可以用它们试试多 ABI 注入。
+2) 如果体检能过、能打包：装到模拟器 + 拉起 + logcat 看 [CE2APK] 与 [overlay]；
+   截图（docs/screenshots/compat/ppsspp.png / retroarch.png）—— 能看到面板/球就算过
+3) 把结果写成 compat/report.md 表格：
+   | APK | 包名 | Application | minSdk | ABI | 体检 | 打包 | 安装 | 启动 | 面板 | 备注 |
+4) 发现问题就修（在 payload/android 或 patcher/android 范围里）；修不了就写进 report 的「发现的问题」
+5) 如果真 APK 因为「final Application」「多 ABI 覆盖」「minSdk」等被拒 —— 那是预期行为，如实写清楚
+
+最后汇报：每个 APK 的体检/打包/安装/启动结果、截图路径、发现的问题。

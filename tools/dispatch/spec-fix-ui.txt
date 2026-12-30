@@ -1,0 +1,30 @@
+仓库 D:/my/ce2apk。任务：按 UI 审查（antigravity `ctx_3a2d29c8a4cf`，报告在
+C:/Users/Administrator/AppData/Roaming/orca/agy-sessions/b02215eddddd698e05c7e4bd2724b6ae/brain/0452369f-c8e7-4c86-87c8-f6c392007d56/scratch/android_ui_review.md ，你读过）修 P0 + P1。
+
+只允许改：payload/android/**、patcher/android/**。
+不要碰 payload/java/**、payload/native/**、patcher/core/**、core/**、tools/**、docs/**。
+注意：payload/java/Boot.java 别人在改（会精简冒烟）—— 你只改 payload/android/**/Boot.java（android 模块那份，如果有）和 ui/**。
+
+要修（对应审查）：
+  [P0] MainActivity.runPatch 在 worker.execute 里直接 appendConsole 更新 TextView → CalledFromWrongThreadException，
+       点「开始打包」必崩 / 按钮锁死 → 所有 UI 更新切回主线程（runOnUiThread / Handler）。
+  [P0] Boot 生命周期 + 4 个单线程池泄漏 + 多 Activity 切换悬浮层消失 → 在 payload/android 里把
+       Overlay 的宿主 Activity 迁移逻辑 + executor 生命周期处理掉（若 payload/java/Boot.java 是注入用的那份，
+       你不能改它 —— 那就改 Overlay 自己的生命周期：Overlay 增加 attachToActivity 的迁移能力，并在 detach 时停掉线程池；
+       如果必须改 Boot.java 才能解决：在 android 模块那份 Boot 里改，但要保持契约日志不变）。
+  [P0] 屏幕旋转后悬浮球丢到屏幕外 → 监听配置变化/重新 clamp 球的位置到当前可见区域。
+  [P1] Android 15 edge-to-edge inset 裁切 → 用 WindowInsets 把面板上下左右留够。
+  [P1] 小屏（< 5"）键盘溢出 → 给面板内容加滚动或键盘高度自适应（max 高度比例）。
+  [P1] tab 切换后 inputTarget 残留 → 切 tab/关面板时清掉输入目标与键盘状态。
+  [P1] 冻结中的地址探针会误判成 REFILL_PER_FRAME（我自己模拟测试也发现了）→ 在发起探针前若该地址已冻结，
+       先临时解冻（并恢复），或在结果面板上明确提示「该地址在冻结中，判读可能受冻结回写影响」。
+       （简单做法：探针按钮在冻结行上先 unfreeze → probe → 完事恢复 freeze。）
+  [P1] scanExecutor 单线程饥饿（扫描中其它任务排队）→ 至少让「取结果 / 探针轮询」不被扫描任务堵死，
+       或拆分线程池。
+  [P2] ListView 适配器每次 getView 新分配 Drawable → 缓存。
+  [P2] 触摸目标 < 44dp 的按钮 → 补足。
+
+必须：两个 gradle 都 BUILD SUCCESSFUL；改完把重点截图重拍（至少 m8-panel-fixed2.png 之类），
+能用 adb 跑一下就跑（模拟器在跑）。在 payload/android/README.md 或 patcher/android/README.md 追加「本轮修复」小节。
+
+最后汇报：修了哪些条（对应编号）、build 回显、截图、遗留。

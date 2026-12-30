@@ -1,0 +1,50 @@
+仓库：D:/my/ce2apk  （Windows + Git Bash）
+
+你的任务：把 core/ 里纯 Java 的扫描引擎语义，逐条移植成 C 代码，并配一套能在 PC 上编译运行的自测。
+
+只允许新建/修改 core/c/** 下的文件，不要碰 core/src/**（那是语义基准，不要动），也不要碰其它目录。
+
+先读：
+  core/src/com/ce2apk/core/Memory.java
+  core/src/com/ce2apk/core/Types.java
+  core/src/com/ce2apk/core/Engine.java
+  core/src/com/ce2apk/core/SelfTest.java   ← 28 条断言，是移植对照表
+  core/README.md
+
+产出（core/c/ 下）：
+  ce2apk_core.h / ce2apk_core.c   扫描引擎（纯 C，无平台依赖，不依赖 JNI）
+  test_core.c                     自测，把 Java 那 28 条用例照搬（同名同参数），外加 C 侧自己关心的边界
+  build_host.sh                   用 PC 上的 clang 编译并跑自测：必须打印 `core-c 自测：N 通过 / 0 失败`
+  README.md                       和 Java 基准的对应关系、跑法
+
+语义要求（和 Java 必须一致，逐条对齐）：
+  - 类型：i8/i16/i32/i64/f32/f64
+  - 首次扫描：EXACT(1) / GT(2) / LT(3) / BETWEEN(4) / UNKNOWN(5)
+  - 再次扫描：EXACT / CHANGED / SAME / UP / DOWN / INC_BY / DEC_BY
+  - 地址一律用 int64_t / uint64_t；禁止 uint32_t 存地址或偏移
+  - 小端解码；整数按有符号比较
+  - 浮点：f32 用 float 精度、f64 用 double 精度（不要混）；NaN 之间视为「没变」；
+    f32 的 INC_BY/DEC_BY 用相对容差 max(1e-6, |a|*1e-6)
+  - 整数类型搜索时，输入是 NaN 或小数 → 不命中（不能 (long)NaN 变 0）
+  - write：f32 溢出拒绝、NaN 拒绝；i64 先按 double 比范围再转 int64（避免 (int64)1e30 饱和）
+  - inRange 用 int64 加法算，避免 int 溢出
+  - 字节序列搜索支持 `??` 通配（一个掩码数组 + 模式数组）
+  - 撤销一层：空候选不许压栈
+
+工作原理建议（简单点，别过度设计）：
+  - Memory 就是一个 uint8_t* + size_t，配 mem_read/mem_write 原语；
+    这样后面 JNI 里可以换成「/proc/self/maps 里找到的匿名段」的指针，PC 上自测直接用 malloc 的内存
+  - 扫描分块（例如 2MB）+ 块间重叠 (elem_size-1)，命中结果放动态数组（第一个版本无上限即可）
+
+跑法：
+  . ../tools/env.sh 不是必须的（C 自测不依赖 Android 工具链）
+  用哪个 clang：如果有 /d/android_sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe ，
+  它可以直接编 host 程序（--target 不设就行）；也可以用 gcc/cc/其他。build_host.sh 里自己探测。
+  必须真跑，贴回显。
+
+完成的判定：
+  - bash core/c/build_host.sh 编译通过且 `core-c 自测：N 通过 / 0 失败`
+  - N 至少 28（跟 Java 一样多），0 失败
+  - README 说清楚「改了什么/为什么」
+
+最后用一段话汇报：新增了哪些文件、怎么编怎么跑、实测回显、以及你发现的与 Java 版本不一致的地方（如果发现）。

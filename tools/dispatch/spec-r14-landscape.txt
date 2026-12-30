@@ -1,0 +1,43 @@
+仓库 D:/my/ce2apk。任务：**横屏布局重做**（用户真机反馈「横屏的样式布局不太行」）。
+你要以顶级 UI 设计师/Android 布局工程师的思路来做：先看现状、找问题、重新设计、实现、验证、重打测试包。
+
+只允许改：payload/android/**、docs/screenshots/**（新截图）、dist/（重建测试包用）。不要动 payload/java、payload/native、patcher/**、core/**、tools/**。
+
+背景：
+- 载荷面板现在有四页签：搜索 / 地址表 / 内存 / 设置（+ ProbePanel / StructView / HexView 子视图）
+- docs/03 说「竖屏上下排 / 横屏左右排」—— 现在横屏基本还是竖屏那套纵向堆叠，在 1080x2340 的模拟器横屏（2340x1080）里
+  显得又扁又挤、按钮被切、键盘把结果区挤没、层叠混乱
+- 模拟器在跑（emulator-5554，Android 11 x86_64）。
+
+步骤：
+1) **先在模拟器上把横屏复现出来**：
+   旋转：`adb shell settings put system accelerometer_rotation 0` + `adb shell settings put system user_rotation 1`
+   （我试了 SurfaceOrientation 还是 0，你找对的办法：`adb shell wm ...`、`adb shell content insert ...`、
+    或者 `adb shell settings put system user_rotation 1` 之后再 `am force-stop` + 重启 app；也可以试 `cmd window`。）
+   - 把带注入的包装上：`bash tools/m0/build.sh` →
+     `bash tools/m0/run.sh fixtures/game.apk out/game-so.apk payload/native/out/libscan-x86_64.so` → adb install
+   - 打开游戏 → 点球打开面板 → 逐页截图（搜索 / 地址表 / 内存 / 设置 / 打开键盘在横屏）存到
+     `docs/screenshots/landscape-before-*.png`
+2) **设计（写在 payload/android/README.md 的「横屏布局」小节）**：
+   - 横屏 = 两栏：左栏是控制区（类型 chip 行 / 输入框 / 扫描模式 / 操作按钮），右栏是结果或列表区；
+     或者你判断更合适的结构，但要给出设计理由
+   - 竖屏保持现在的上下排（不要改坏）
+   - 键盘：横屏展开时不要遮住结果区（可以占左栏或右栏），键位 ≥44dp
+   - 高度预算：横屏可用高度 ~411dp（1080px/2.625），所有控件要么在预算内、要么列表区内部滚动，不能整体裁切
+   - header / 页签在横屏压紧（高度 ≤36dp 之类），按钮不要换行
+   - 横屏下挖孔/刘海：用 WindowInsets 的左右 inset
+   - 大屏/平板：面板最大宽度、不要拉满全屏
+   - 结果行在横屏更宽：地址 + 值 + ± 步进器 + 探 + ＋ 都要能放下
+3) 实现（UiStyle/Panel/Keypad/HexView/ProbePanel/StructView/Overlay 里凡是按竖屏写死的地方都要按横屏适配）。
+4) 验证：模拟器横屏逐页截图存 `docs/screenshots/landscape-after-*.png`，确认不裁切/不重叠/按钮都在。
+   `gradle --no-daemon assembleDebug` 要过，tools/m0 build/run/verify 要 PASS。
+5) **重建 dist 测试包**（用户要拿去真机测）：
+   - `bash tools/m0/build.sh`（重编 payload.dex）→ 拷到 `patcher/android/app/src/main/assets/payload/payload.dex`
+   - 三个 ABI 的 .so：从 `payload/native/out/libscan-*.so` 拷进同一个 assets/payload/
+   - `cd patcher/android && gradle --no-daemon clean assembleDebug`
+   - 拷 `patcher/android/app/build/outputs/apk/debug/app-debug.apk` → `dist/CE2APK-Patcher-debug.apk`
+   - 用 tools/m0 run.sh 重打 arm64 测试游戏：`bash tools/m0/run.sh fixtures/game.apk out/game-arm64.apk payload/native/out/libscan-arm64-v8a.so`
+     → 拷到 `dist/CE2APK-Game-arm64-test.apk`
+   - 更新 `dist/SHA256SUMS.txt`（sha256sum 两个 apk）
+
+最后汇报：横屏方案是什么、before/after 截图路径、gradle/verify 回显、dist 里新包的 sha256。

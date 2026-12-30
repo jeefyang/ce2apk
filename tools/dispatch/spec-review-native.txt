@@ -1,0 +1,25 @@
+仓库 D:/my/ce2apk。**只读代码审查，不改任何文件。** 你是顶级系统工程师 / 安全工程师，审这份 C + JNI 代码。
+
+审查范围（只审这些）：
+  payload/native/ce2apk 相关：util.c、jni_core.c、jni_scan.c、scan_session.c/.h、probe.c/.h、maps.c/.h、bench*.c、build.sh
+  core/c/ce2apk_core.c/.h（被 JNI 直接调用）
+
+关注（按重要性排序，不要面面俱到写废话）：
+  1. 并发正确性：冻结线程 / 探针线程 / 扫描线程 与 UI 线程（JNI 调用）之间的竞态、锁、死锁、数据竞争、可见性；
+     扫描中 cancel / undo / clear 的状态破坏；探针与冻结同时作用于同一地址
+  2. 内存安全：缓冲区溢出、越界读写、use-after-free、整数溢出、对齐问题、jlong/jint 宽度截断、JNI 局部引用泄漏、
+     NewStringUTF 修改过的 UTF-8 问题、GetByteArrayElements 未释放
+  3. 崩溃风险：直接解引用 /proc/self/maps 得到的地址（区域被 unmap 后访问 → SIGSEGV）——这是本设计里最危险的点，
+     看看有没有任何保护（信号处理/短路/双读校验），并说清楚现状与可行的缓解
+  4. 语义 bug：地址 64 位处理、jlong 与 uint64_t 互转、candidate 表 OOM 路径、undo 槽、f32/f64/NaN 边界
+  5. 性能：内循环不必要的 memcpy/分支，热路径分配
+  6. 资源泄漏：malloc/free、JNI 引用、线程
+
+输出格式（直接发 worker_done 报告，不要用文件）：
+  逐条：
+  [P0/P1/P2] 标题
+  位置：文件:行号
+  问题：一句话说清为什么错
+  证据：贴那一小段代码
+  修法：具体怎么改（两三行说明，必要时给补丁片段）
+  最多 12 条，按严重度排；P2 最多 4 条。不要写"建议加强测试"之类的空话。

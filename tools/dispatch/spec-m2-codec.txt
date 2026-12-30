@@ -1,0 +1,40 @@
+仓库 D:/my/ce2apk。任务：实现 HexCodec（hex 视图的纯文本编解码）+ 主机自测。
+
+只允许改：
+  payload/java/src/com/ce2apk/core/HexCodec.java
+  payload/java/test/**（加新测试文件，别删/改 ValueFormatTest.java）
+  payload/java/test.sh（可以改，让它把两个测试都跑；不要删掉原来 ValueFormat 的跑法）
+
+先读：
+  payload/java/src/com/ce2apk/core/HexCodec.java   ← 桩，签名别改
+  payload/java/test.sh
+  payload/java/test/ValueFormatTest.java
+
+规则（逐条实现并测试）：
+1) formatAddr(long addr) → "0x" + 16 位大写十六进制补零。例 0x56CB34C0L → "0x0000000056CB34C0"；
+   负数（最高位是 1 的地址）也要按 16 位无符号输出，用 Long.toHexString 补零别用 String.format("%016X") 的坑要自己确认
+2) hexByte(int b) → 取低 8 位，两位大写。例 0x0B → "0B"，0x1FF → "FF"，-1 → "FF"
+3) toHex(byte[] data, int off, int len) → "A1 B2 FF"；len<=0 → ""；越界 → IllegalArgumentException
+4) parseHex(String text)：
+   - 接受 "a1 b2"、"A1B2"、"a1  B2"、"A1\nB2"、前后空白
+   - 返回已解析字节；奇数个 hex 字符 / 有非 hex 字符（含 "?"、"??"、中文）/ null / 空串 → 返回 null
+   - 长度上限保护：> 65536 字节 → null
+5) ascii(byte[] data, int off, int len) → 0x20..0x7E 原样、其它 '.'；len<=0 → ""
+6) 未知/越界一律按上面的规则（不要抛未说明的异常）
+
+自测（新建 payload/java/test/HexCodecTest.java，main 里断言，失败 exit 1，最后打印
+`HexCodec 自测：N 通过 / 0 失败`，N >= 40）：
+  - formatAddr: 0 / 1 / 0xFFFFFFFFL / Long.MIN_VALUE / -1L
+  - hexByte: 0 / 0x0B / 0x1FF / -1
+  - toHex / ascii 空数组、越界、长度 1 / 8 / 16
+  - parseHex: 各种合法写法 + 奇数位 / 非法字符 / "??" / 空串 / null / 超长 返回 null
+  - 往返：bytes → toHex → parseHex → 原样
+  - 往返：bytes → ascii → ascii 字符与源字节在可打印范围内一致
+
+跑法：bash payload/java/test.sh  → 两个测试都要跑，最后两行分别是
+  ValueFormat 自测：480 通过 / 0 失败
+  HexCodec 自测：N 通过 / 0 失败
+（JDK11：/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot，javac -encoding UTF-8，java -Dfile.encoding=UTF-8）
+
+完成判定：test.sh 两个测试都过（ValueFormat 480 不受影响）。
+最后一段话汇报：规则细节（尤其 formatAddr 对负数的处理）、实测回显。

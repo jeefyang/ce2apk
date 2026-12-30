@@ -1,0 +1,33 @@
+仓库 D:/my/ce2apk。任务：实现 StructLayout（M8 结构体视图辅助）+ 主机自测。
+
+只允许改：
+  payload/java/src/com/ce2apk/core/StructLayout.java
+  payload/java/test/StructLayoutTest.java
+  payload/java/test.sh（加新测试；原七套不要破坏）
+
+先读 StructLayout.java 桩（签名/字段别改）+ payload/java/test.sh 的写法。
+
+规则：
+guessFieldOffsets(block, stride, count, type)：
+  - 参数非法（block==null、stride<=0、count<=0、type 不在 0..5、block.length < stride*count）→ 长度 0 数组
+  - 候选偏移 = 0, size, 2*size, ... < stride（size = 类型字节数：i8/i16/i32/i64/f32/f64 = 1/2/4/8/8）
+  - 对每个候选偏移读 count 条记录该位置的值（小端；在 record 内偏移 off 处的 size 字节）：
+      * 全部相同 → 跳过
+      * 有不同 → 记入结果
+  - 返回升序数组；若 stride*count 溢出 int → 长度 0
+describeRecord(record, type)：
+  - record 是「一条记录」的字节；按 type 的 size 切字段：formatted 成 "0x00=1 0x04=123 …" 这种
+    格式自定但测试要一致；用 Decimal（十六进制可选）—— 你定，README 写清楚
+  - record==null 或长度 < size → 返回 ""
+  - 末尾不足一个字段的零头忽略
+
+自测（StructLayoutTest.java，N >= 25，最后打印 `StructLayout 自测：N 通过 / 0 失败`，失败 exit 1）：
+  - 构造 8 条 * stride 16 的记录，字段在 0,4 变化，8,12 常量 → guess 返回 [0,4]
+  - stride 不是 type size 倍数（比如 stride=6, type=i32 → size 4 → 候选 0,4 → 正确读到？）
+  - 全常量 → 长度 0；全变化 → 所有候选
+  - 参数非法各分支 → 长度 0
+  - describeRecord 正常/空/null/不足一个字段
+  - 大 stride>>>count 溢出边界（用 count=Integer.MAX_VALUE 时应返回长度 0 且不 OOM）
+
+跑法：bash payload/java/test.sh → 八套全过。
+最后汇报：回显、规则细节。

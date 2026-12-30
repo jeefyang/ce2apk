@@ -1,0 +1,65 @@
+仓库 D:/my/ce2apk。任务：把 M1 的 **native 扫描会话 + JNI** 做出来（真扫本进程内存、真改值）。
+
+可改文件（只这些）：
+  payload/native/**                      （jni_scan.c、scan_session.c/h、build.sh、README.md）
+  payload/java/src/com/ce2apk/core/Native.java（可加方法，**不能改已定的签名**）
+  payload/java/src/com/ce2apk/Boot.java   （只能在 onCreate 里加冒烟 try/catch 几行）
+不要碰 tools/、core/、payload/android/、docs/。
+
+已有基础（都在仓库里，先读）：
+  core/c/ce2apk_core.h      C 扫引擎：Ce2Engine / ce2_engine_first/next/write/undo，Ce2Mem 视图
+                           （ce2_mem_view(m, base, data, len) 可以直接挂到一段已有内存上）
+  payload/native/maps.c/.h  /proc/self/maps 解析（ce2_read_maps / ce2_parse_maps_line）
+  payload/native/util.c     JNI_OnLoad、ping
+  payload/native/jni_core.c scannableMaps、selfTest
+  payload/native/build.sh   三个 ABI 的 clang 编译（-llog，产物 out/libscan-<abi>.so）
+
+契约（payload/java/src/com/ce2apk/core/Native.java 里已写好，方法签名照它）：
+  long   scanFirst(int type, int align, int mode, double v1, double v2)
+  long   scanNext(int mode, double v1)
+  long   resultCount()
+  long[] resultAddrs(int from, int count)
+  long   readRaw(long addr, int type)
+  int    write(long addr, int type, double value)
+  void   clear()
+  类型常量 T_I8..T_F64 和模式常量 M_EXACT..M_DEC_BY 已经在 Native.java 里定义好了，值是 core/c 的编号。
+
+要求：
+1) scan_session.c/h：**多区域**会话。
+   - scanFirst：读 /proc/self/maps，取所有 scannable 区域（rw-p / rw-s，排除 x），
+     对每个区域用 Ce2Mem 视图直接指住内存（同进程，直接读指针就行，不用 ptrace），
+     用 ce2_engine_first 扫；**所有区域的结果合并进一个候选表**（候选要存绝对地址 uint64_t）。
+     ⚠️ 读自己进程的内存不会 SIGSEGV 只要区域是 mapped 的；但 maps 读完后内存布局可能变（ART 会动），
+     所以حداث：对每个区域，读完前先再确认一遍范围（能重读 maps 最好），区域 start/end 用 uint64_t。
+   - scanNext / resultAddrs / readRaw / write / clear 按 Native.java 的语义。
+   - 自己做候选表（动态数组，支持几百万条；OOM 返回 -1）。
+   - 写值：用 core/c 的 ce2_engine_write 的语义（越界/溢出/整数收小数 → 0 且不改内存），写完做一次回读校验。
+   - 单会话全局状态（静态），不要多线程竞态（不要 pthread 也行，调用方在 UI 线程）。
+
+2) jni_scan.c：把上面 7 个方法实现出来（Java_com_ce2apk_core_Native_scanFirst ...）。
+   注意 jlong 与 uint64_t 的转换（地址 > 2^47 也可以用 jlong 表示）。
+   long[] 返回值：找 jlongArray 就行。
+
+3) build.sh 把新文件编进去（现在编 util.c jni_core.c maps.c core/c/ce2apk_core.c；加 scan_session.c jni_scan.c）。
+   三 ABI 都要编过：bash payload/native/build.sh
+
+4) **设备验证（必须真跑，模拟器就在跑：adb devices 有 emulator-5554）**：
+   - 在 payload/java/src/com/ce2apk/Boot.java 的 onCreate 里加一段冒烟（try/catch 包住）：
+       先分配一个大的 int 数组（比如 int[4096]），把 [2048] 设成 0x1234567，
+       调 Native.scanFirst(T_I32, 4, M_EXACT, 0x1234567, 0) → log 命中数
+       → 调 Native.write 把某一命中的地址改成 0x7654321
+       → 调 Native.scanNext(M_EXACT, 0x1234567) → log 剩余命中数（原理上会比首扫少 1）
+       → 用 readRaw 回读 → 打印 [boot] m1_hits=... m1_after=... m1_read=...
+     （logcat tag 统一 CE2APK，verify.sh 抓的是 --pid 过滤后的 CE2APK）
+   - 然后用 tools/m0 跑：bash tools/m0/build.sh && bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so
+     && bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+     看 logcat 里 m1_* 的三行数字是不是对。
+   - 如果命中数是 0（说明数组放的地方没被扫到 → 看 maps 里 ART 堆是哪个区、scannable 判定对不对），
+     要排查并修，不要糊弄过去。把真实的命中数和排查过程写进 README。
+   - 冒烟代码要保持 try/catch：失败不能把宿主 app 弄崩（应用不能被拖垮是硬要求）。
+
+5) 更新 payload/native/README.md：接口、限制（同进程直读、区域变化风险）、实测回显。
+
+完成判定：三 ABI build OK；模拟器 verify.sh PASS 且 logcat 有 m1_hits / m1_after / m1_read；
+回归：bash tools/m0/run.sh fixtures/hermit-27.2.0.apk 仍 exit 3；不带 so 的 run.sh 仍 OK。
+最后一段话汇报：改的文件、实测数字（贴回显）、限制与遗留。不要写建议。

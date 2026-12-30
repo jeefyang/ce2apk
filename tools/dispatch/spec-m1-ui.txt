@@ -1,0 +1,47 @@
+仓库 D:/my/ce2apk。任务：把 payload/android 的「搜索页」接到 JNI，做出能用的 M1 面板 UI。
+
+只允许改 payload/android/** 下的文件。不要动 payload/java/**、payload/native/**、tools/**、core/**。
+
+先读：
+  payload/java/src/com/ce2apk/core/Native.java     ← JNI 契约（scanFirst / scanNext / resultCount /
+                                                     resultAddrs / readRaw / write / clear，常量 T_*/M_*）
+  payload/java/src/com/ce2apk/core/ValueFormat.java ← format(raw,type,hexMode) / parse(text,type,hexMode) / typeName(type)
+  payload/android/lib/src/main/java/com/ce2apk/ui/{Panel,Keypad,FloatingBall,Overlay,UiStyle}.java
+  docs/03-Payload-载荷.md 的 F-301 附近 + 原型对照（prototype/index.html 是交互基准）
+
+⚠️ 并发约束：ValueFormat.java 的**实现**由另一个子任务在写（现在是 throw UnsupportedOperationException 的桩）。
+   你只能「调用」它，不能改它的签名、也不能改它的实现。
+   payload/android 的 gradle 工程里目前没有这两个类（payload/java 不在它的 sourceSet 里）。
+   解决：在 payload/android/lib/src/main/java/com/ce2apk/core/ 下放**同一份签名**的 Native/ValueFormat 声明
+   （Native 是 native 方法声明，ValueFormat 是包装/复制——**但别把 ValueFormat 再实现一遍**，
+    就直接照抄 payload/java 的那份两个文件进 payload/android 的 sourceSet，让 gradle build 能编过；
+    这是允许的，因为 payload/android 是独立可编的库）。
+   → 也就是说：把 payload/java/src/com/ce2apk/core/Native.java 和 ValueFormat.java 复制进
+     payload/android/lib/src/main/java/com/ce2apk/core/（内容原样）。以后合并时按 payload/java 为准。
+
+要做的事：
+1) 搜索页（Panel 的第一个页签）做成能真正操作的：
+   - 类型选择（i8/i16/i32/i64/f32/f64，横排 chip，选中态）
+   - 数值输入框（**只读**显示，点击弹内嵌自绘 Keypad；绝不能用系统输入法）
+   - 0x 开关（全局 hexMode；f32/f64 时灰掉并强制十进制 —— 见 docs 的进制规则）
+   - 按钮：首次扫描 / 再次扫描（ENX 那一组：EXACT/CHANGED/SAME/UP/DOWN + 一个下拉或第二排给 GT/LT/BETWEEN/INC_BY/DEC_BY）
+   - 结果列表：每行「地址（hex，0x 前缀）」+「当前值（ValueFormat.format(...)）」+ 点击行可弹键盘改值
+     → 调 Native.write(addr, type, parsedValue)，成功就刷新这一行，失败给个短提示（Toast 可以）
+   - 命中计数（"命中 N"）—— N 来自 Native.resultCount()，别自己数
+   - 列表虚拟化：用 RecyclerView 也行；没有依赖就自己用 ListView/RecyclerView 需加 androidx 依赖
+     （加依赖要能真的下到，注意 gradle 缓存；下不到就用 ListView）
+   - 扫描调用是阻塞的，放到后台线程，回来再更新 UI（别在主线程 scanFirst；没有协程就用 Thread + Handler/post）
+   - 无限循环保护：扫描中按钮置灰
+
+2) 所有 UI 都要是代码构建的（不要 res/layout、不要 res/values xml）
+
+3) 必须真的 build 过：
+     cd D:/my/ce2apk/payload/android && JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot' \
+        /d/tools/gradle-8.11.1/bin/gradle --no-daemon assembleDebug --console=plain
+   贴真实回显（BUILD SUCCESSFUL / 错误信息原样）
+
+4) 更新 payload/android/README.md（如果存在就更新，不存在就创建）：页面结构、怎么 build、哪些没做
+
+完成判定：gradle assembleDebug 成功；Panel 里的搜索页真的调用 Native.*（不是写死假数据）；
+键盘用自己的 Keypad（不弹系统输入法）；坑都写清楚。
+最后一段话汇报：改了哪些文件、build 回显、哪些没做完。

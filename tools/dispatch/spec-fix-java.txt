@@ -1,0 +1,57 @@
+仓库 D:/my/ce2apk。任务：按 Java 审查（codex `ctx_48b3a9ffc27e`）修 P0 + P1 + 部分 P2。
+
+只允许改：patcher/core/**、payload/java/**。
+不要碰 payload/native/**、payload/android/**、patcher/android/**、tools/**、docs/**。
+
+要修（按优先级）：
+
+【P0】Boot 启动自测往可能已失效的 Java 堆地址写（GC 移动后可能写到别的东西）：
+  - 现在 Boot.onCreate 的 m1/m2/m3/m4/m7 冒烟会扫 int[] → 拿到堆地址 → Native.write / Native.freeze
+  - 改法：发布版不允许对 Java 堆地址做写/冻结自测 —— 冒烟只在 native 自有的缓冲区上做
+    （比如 JNI 里加一个「自测用缓冲」的语义：selfTest 系列已在 native 里做过，可以去掉 Boot 里对 int[] 的写/冻结/探针部分），
+    或者用开关（BuildConfig 风格常量 `DEMO_SMOKE = false`）。
+  - 要求：verify.sh 的契约还在（attach_enter / attach_return / application_created / so_loaded 必须有），
+    m1..m7 的冒烟可以保留纯读的部分（scanFirst/readRaw/scanNext/probe 只要不写堆就安全 ——
+    注意 probe 会写哨兵 → 所以 probe 冒烟也要搬到 native 自己的缓冲上或者关掉）。
+  - 如果你需要 JNI 侧提供「安全自测缓冲」的接口，可以加一个新的 Native 方法（比如 `String selfTestAll()`），
+    但要保证 payload/native 不用改 —— 所以最好不依赖 native 新方法：
+    用 Native.selfTest()（已有，在 native malloc 上做）就够了。
+  - 完成后 Boot 的冒烟应变成：jni_ping / scannableMaps / selfTest() 这三样（都在 native 侧），
+    m1..m7 那些写 Java 堆的部分去掉。verify.sh 只看 boot 日志，不受影响。
+
+【P1-1】启动同步扫描阻塞主线程（ANR 风险）：
+  - 把自测从 onCreate 主线程挪走（或者干脆按上面 P0 缩到 native selfTest —— 它在 native 里也很轻）。
+  - installOverlayLifecycle 必须在 onCreate 同步注册（不能延后）。
+
+【P1-2】ABI 不匹配仍通过自检（Patcher/SelfCheck）：
+  - 如果原包有 lib/<abi>/ 目录，那么载荷 .so 的 ABI 必须被原包支持（或者明确只注入原包已有的 ABI 目录）；
+    若不匹配 → 体检/打包前拒绝（返回一个新错误码，PatcherErrors 加常量 + 中文 message/advice）。
+  - 若原包没有任何 lib/（纯 Java 包）→ 允许注入任意 ABI（默认注入 so 自带的那个 ABI）。
+  - 若原包已有 lib/<abi>/libutil.so 同名（冲突）→ 拒绝。
+
+【P1-3】解压/重写无资源预算（zip bomb / OOM）：
+  - 预检：条目数量上限（比如 50000）、单条目声明大小上限、累计解压量上限（比如 512MB 或可配）；
+    读取时按实际读取字节累加，超限中止并清理临时产物。
+
+【P1-4】Axml 字符串池越界读 / 放大内存：
+  - 用 long 校验每条字符串的偏移 + 长度 + 终止符都在池数据区内；非法索引/越界 → 抛错（不要越界读）；
+  - 同一偏移的字符串缓存（不要每次重新分配）。
+
+【P1-5】Activity 切换后悬浮层消失（Boot.java 的 lifecycle 逻辑）：
+  - 记住当前挂载的 Activity；onActivityResumed 时如果换了 Activity：迁移（detach 旧、attach 新）；
+  - onActivityDestroyed 只清理「属于这个 Activity 的」挂载，别把别人的拆了；
+  - 系统悬浮窗（WINDOW_MANAGER_OVERLAY 模式）不受 Activity 销毁影响。
+
+【P2 能做就做】
+  - minSdk 解析：只认 manifest 直接子节点 uses-sdk 的 android:minSdkVersion（资源 ID 0x0101020c），值类型不是整数/字符串可解析 → 拒绝；
+  - 体检就检查 dex 序列（classes.dex / classes2.dex…）连续无重复无 classes01.dex；非法在体检阶段就报错；
+  - ProbeResult：verdict=REFILL_PERIODIC 且 restoreOk=false 或 restore 缺失 → suggestedAction 不要返回 "freeze"，
+    应该返回 "remove"（或 "none"）；测试补上。
+
+约束：
+  - 改完必须：bash patcher/core/test.sh（61 条可能增加）、test_errors.sh、test_tamper.sh 全过；
+    bash payload/java/test.sh 五套全过（如果改了 ProbeResult 逻辑，改对应测试）。
+  - 如果改了 PatcherErrors 新增错误码 → test_errors.sh 的反射遍历会自动覆盖（要保证 message/advice 都实现）。
+  - 写一份 patcher/core/README.md 追加「本轮修复」小节，说明每条怎么改的。
+
+最后汇报：修了哪几条（对应审查编号）、测试回显、遗留。

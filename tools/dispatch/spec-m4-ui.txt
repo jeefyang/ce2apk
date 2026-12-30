@@ -1,0 +1,44 @@
+仓库 D:/my/ce2apk。任务：M4/M5 的 UI —— 扫描进度/取消/撤销、Bytes 类型搜索、小整数高亮、步长提示。
+
+只允许改 payload/android/**。不要动 payload/java/**、payload/native/**、core/**、tools/**、docs/**。
+
+先读：
+  payload/java/src/com/ce2apk/core/Native.java      ← 新增 scanFirstBytes / scanUndo / scanCancel / scanProgress
+  payload/java/src/com/ce2apk/core/BytesPattern.java← parse/format/hasFixedByte（**别人在写实现**，你只调用；
+                                                       请把 Native.java、BytesPattern.java、StepInfer.java 的最新版
+                                                       原样拷一份进 payload/android/lib/src/main/java/com/ce2apk/core/）
+  payload/java/src/com/ce2apk/core/StepInfer.java   ← infer(long[]) 步长推断（同上，别人写实现）
+  payload/android/lib/src/main/java/com/ce2apk/ui/Panel.java / Keypad.java / ProbePanel.java
+
+要做的事：
+1) 扫描进度 + 取消：
+   - 首次扫描/再次扫描/Bytes 扫描现在在后台线程阻塞执行；扫描期间显示一条进度（比如按钮区下面一行：
+     「扫描中… 37%」+「取消」按钮）
+   - 另一个线程每 150ms 轮询 Native.scanProgress()（-1 = 没在跑），扫完自动消失
+   - 「取消」→ Native.scanCancel()；取消后 UI 要恢复可用状态
+2) 撤销：
+   - 扫描区加「撤销」按钮 → Native.scanUndo()，成功就刷新命中计数和列表（读 resultCount/resultAddrs）
+   - 没有可撤的（返回 0）给个短提示 Toast
+3) Bytes 类型（M5）：
+   - 类型 chip 行加一个「Bytes」chip
+   - 选中 Bytes 时：输入框点击 → 弹 Keypad（**十六进制模式**：允许输入 0-9 A-F 和「?」，
+     键盘要有 ? 键；输入显示成 "A1 ?? FF" 形式分组）
+   - 点「首次扫描」→ BytesPattern.parse(输入串) → 非法（null / 全 ??）则 Toast 提示；合法则
+     Native.scanFirstBytes(bp.pat, bp.mask)
+   - 结果列表里 Bytes 类型的当前值显示成 hex 片段（可以读 Native.readBytes(addr, pat.length) 用 HexCodec.toHex）
+   - Bytes 类型下「再次扫描」不可用（置灰）
+4) 小整数高亮（F-406）：结果列表里，i16/i32 类型的值在 1..0x200 范围内时，用高亮色显示这个值
+   （颜色自选，UiStyle 里加一个 token）
+5) 步长提示（F-407）：命中数 >= 8 时，取前 64 个地址调 StepInfer.infer(addrs) → 非 0 就在
+   「命中 N」旁边显示「疑似 16B 结构」小字；0 不显示
+6) 真 build + 真上模拟器（能截就截）：
+   gradle：cd D:/my/ce2apk/payload/android && JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot' \
+       /d/tools/gradle-8.11.1/bin/gradle --no-daemon assembleDebug --console=plain
+   注入：bash tools/m0/build.sh && bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk D:/my/ce2apk/payload/native/out/libscan-x86_64.so
+         && bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+   截图存 docs/screenshots/：m4-progress.png（扫描中）、m4-bytes.png（Bytes 模式 + 结果）、m4-step-hint.png（步长提示，如能触发）
+   如果 native 端正在改导致 so 编不出来，用现有 out/libscan-x86_64.so 先测 UI；跑不成的步骤在汇报里明说
+7) 更新 payload/android/README.md
+
+完成判定：gradle 成功；有截图（或说明为何截不到）；确实调用 scanProgress/scanCancel/scanUndo/scanFirstBytes/BytesPattern。
+最后一段话汇报：改的文件、截图、build 回显、没做完的。

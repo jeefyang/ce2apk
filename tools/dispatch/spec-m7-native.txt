@@ -1,0 +1,30 @@
+仓库 D:/my/ce2apk。任务：M7 native 侧 —— 性能基准 + 补两笔欠账冒烟（writeBytes / unfreezeAll）+ 探针周期路径的活样本。
+
+可改文件（只这些）：
+  payload/native/**
+  payload/java/src/com/ce2apk/Boot.java（onCreate 里加 m7 冒烟 try/catch）
+不要碰 payload/android/**、patcher/**、core/**、tools/**、docs/**。
+
+要做的：
+1) 性能基准（模拟器上量，把数字写进 payload/native/README.md）：
+   - 测 scanNext 在一个 32MB 候选区域上的耗时：构造方式你定（比如自己 malloc 32MB → 写满 i32 →
+     先 scanFirst 一个小值让候选集覆盖该区域…但 scanFirst 扫全进程候选可能太大）。
+     更简单的可测法：用 ce2_engine 直接在一个 32MB Ce2Mem 上跑 first + next，
+     在 JNI 里起个 native 函数测（不需要暴露给 Java）或直接在 Boot 冒烟里用 64MB int 数组 via JNI？
+     提醒：Boot 冒烟是 Java 侧，你可以加一个 native 方法来做基准（比如 Native.bench()）——加方法可以，别改已有签名。
+   - 记录：32MB scanNext 耗时（ms）、scanFirst 全进程耗时（ms）、候选数；
+     目标值（docs/04 M4 验收）：32MB 二次过滤 ≤ 20ms；400MB 未知扫描 ≤ 5s（模拟器上未必能达到，如实记录）。
+   - 把结果 log 成一行：[boot] m7_bench next32mb_ms=<f> first_all_ms=<f> hits=<n>
+2) 欠账 1：`writeBytes` 冒烟 —— 找一个地址，writeBytes 写 4 字节（比如 DE AD BE EF），readBytes 读回来比对，
+   再 writeBytes 改回原样。log [boot] m7_writebytes=ok/bad
+3) 欠账 2：`unfreezeAll` 冒烟 —— 冻结 2 个地址 → frozenCount()==2 → unfreezeAll() → frozenCount()==0，
+   且值不再被回写。log [boot] m7_unfreeze_all=ok/bad
+4) 探针周期路径活样本：起一条后台（Java 或 native 都行）循环每 ~17ms 把某地址写回原值的线程，
+   同时 probeStart 那个地址 500ms → 期望 verdict 是 REFILL_PERIODIC 或 REFILL_PER_FRAME（不是 STABLE）。
+   把 verdict 打印：[boot] m7_probe_periodic=<verdict> period=<n>
+   如果判定出来是 REFILL_PER_FRAME 而 periodMs=0（因为第一次变化太快），也如实记录并说明。
+5) 回归：verify PASS；hermit exit 3；不带 so 的 run.sh OK；payload/java/test.sh 全过；core/c 60 通过。
+   （注意 Boot 里冒烟越来越多会影响启动时间——把 m7 冒烟放到一个后台线程里延迟 1s 跑，别阻塞 onCreate）
+
+完成判定：三 ABI build OK、verify PASS、logcat 有 m7_* 行；README 记录数字与结论。
+最后一段话汇报：数字、回显、限制。

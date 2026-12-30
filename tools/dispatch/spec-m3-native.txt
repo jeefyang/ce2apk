@@ -1,0 +1,56 @@
+仓库 D:/my/ce2apk。任务：M3 的 native 探针 —— 写哨兵 → 1ms 采样 → 判读 → 尽力恢复 → 给结论串。
+
+可改文件（只这些）：
+  payload/native/**                                 （新建 probe.c/h，改 jni_scan.c / build.sh / README）
+  payload/java/src/com/ce2apk/core/Native.java      （只能加方法，已定签名不动）
+  payload/java/src/com/ce2apk/Boot.java             （onCreate 里加 m3 冒烟 try/catch）
+不要碰 payload/android/**、core/**、tools/**、docs/**、payload/java/src/com/ce2apk/core/ProbeResult.java。
+
+契约：见 payload/java/src/com/ce2apk/core/Native.java 末尾新加的 4 个方法（已写签名）：
+  int     probeStart(long addr, int type, int durationMs)   // 1 启动 0 失败（已有探针在跑/地址不可写/类型非法）
+  int     probeCancel()                                     // 1 有在跑的 0 没在跑
+  boolean probeRunning()
+  String  probeResult()                                     // 最近一次结论串，无结果 null
+结论串格式：
+  verdict=STABLE|REFILL_PER_FRAME|REFILL_PERIODIC|REFILL_OTHER|INSUFFICIENT|RESTORE_FAILED;
+  periodMs=<int>;changes=<int>;samples=<int>;orig=<long>;sentinel=<long>;elapsedMs=<int>;restore=ok|fail
+
+算法要求（按 docs/03 §3.4 F-501~F-507）：
+1) probeStart 立即返回，另起线程（pthread detached 或复用一条线程都行）跑：
+   - 读原值 orig（按 type 解释）。整数：哨兵 = orig+1（越界/极值就 orig-1）；浮点：哨兵 = orig+1.0 或按比例
+     （**禁用 NaN / Infinity / 极值**）；f32 用 float 精度。
+   - 写哨兵（与冻结线程同一个写原语/校验），立刻开始采样
+   - 采样：每 1ms 读一次（clock_nanosleep / usleep(1000) 都行），**只记录变化点**；
+     循环里不要 malloc、不要进 JVM、不要长锁（docs/03 并发铁律）
+   - 采样结束（durationMs 到 / probeCancel）：把原值写回（尽力而为）
+   - 判读（写进 verdict）：
+       * 全程没变化（哨兵一直在） → STABLE
+       * 第一次变化发生在 < 20ms → REFILL_PER_FRAME
+       * 变化点呈周期（测两次变化间隔，落在 14–20ms → REFILL_PERIODIC periodMs=17；
+         30–36ms → REFILL_PERIODIC periodMs=33；其它周期也给 REFILL_PERIODIC 带真实 periodMs）
+       * 变回原值 → 也算 REFILL_*（按上面的时序）
+       * 变成既不是原值也不是哨兵的值 → REFILL_OTHER
+       * 采样数太少（< 10）或读不到 → INSUFFICIENT
+       * 恢复失败（写回原值失败）→ verdict 改成 RESTORE_FAILED（或 restore=fail 且 verdict 保留）
+   - 结果存成静态结构 + mutex；probeResult() 拼串返回（要拼成上面那个格式，UI 靠 ProbeResult.parse 解）
+2) 同一时刻只允许一个探针；probeStart 在有探针在跑时返回 0。
+3) 探针线程里访问内存前要确认地址还在 maps（复用 isMapped 逻辑）；不在就 INSUFFICIENT。
+
+冒烟（必须真跑，模拟器在跑）：
+  Boot.onCreate 加 m3 冒烟（try/catch）：
+    - 准备一个 int 数组，取一个地址 a（照 m1Smoke / m2 那样用 scanFirst 找到它）
+    - probeStart(a, T_I32, 300) 然后忙等/睡到 probeResult != null（最多 3s），打印：
+        [boot] m3_verdict=<串> m3_result=<probeResult 全文>
+    - 再起一个探针 + 立即 probeCancel()，打印 probeRunning 前后
+    - 失败不能崩
+  然后：
+    bash payload/native/build.sh && bash tools/m0/build.sh &&
+    bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so &&
+    bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+   贴真实 logcat 回显进 README。
+  注意：hello 这个 app 没人在改那个数组，所以 verdict 大概率是 STABLE —— 这是对的，实测写下来就行。
+
+回归：hermit 仍 exit 3、不带 so 的 run.sh 仍 OK、payload/java/test.sh 仍过。
+
+完成判定：三 ABI build OK；verify PASS；logcat 有 m3_* 行；README 写清判读规则与限制。
+最后一段话汇报：改的文件、真实回显、限制。不要建议。

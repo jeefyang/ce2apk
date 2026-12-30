@@ -1,0 +1,47 @@
+仓库 D:/my/ce2apk。任务：实现 BytesPattern 与 StepInfer 两个纯 Java 工具 + 主机自测。
+
+只允许改：
+  payload/java/src/com/ce2apk/core/BytesPattern.java
+  payload/java/src/com/ce2apk/core/StepInfer.java
+  payload/java/test/**（新增测试，别动已有的三个测试文件）
+  payload/java/test.sh（加上新的两个测试；原来三个不要破坏）
+
+先读：这两个文件的桩（签名与字段别改，可加方法）+ 现有 test.sh + ValueFormatTest.java 的写法。
+
+规则：
+BytesPattern
+  parse(String) → null 或对象：
+    - 分隔：空格 / 制表 / 换行 都当分隔符；也接受连写（"A1FF" = 2 字节）
+    - 每个 token 要么是两位十六进制（大小写都行），要么是 "??"（== "??"，两个问号）
+    - 一字节一字节地解析：允许 "A1 ?? FF" / "A1??FF" / "a1??ff" / "A1 ??FF"
+    - 空串 / 全空白 → null；非法字符（G、Z、"?", "???"、"?"）→ null；超过 4096 字节 → null
+    - 解析成功：pat[i] = 字节值（通配位 pat[i] = 0，mask[i] = 0）；mask[i] = (通配? 0 : -1)  （用 (byte)0xFF）
+  format() → "A1 ?? FF"（通配位写 "??"，大写两位 hex，空格分隔）
+  hasFixedByte() → 至少一个 mask[i] != 0
+
+StepInfer
+  infer(long[] addrs) → int：
+    - null / 长度 < 3 → 0
+    - 取所有相邻差（排序后 d = a[i+1]-a[i]），只统计 1 <= d <= 64 的
+    - 出现次数最多的差 = 候选；若它的出现次数 < 2 → 0
+    - 若候选差有多个并列，取「能被 4 整除」优先的、再取较小的
+    - 返回该差
+
+自测（新建 payload/java/test/BytesPatternTest.java 与 payload/java/test/StepInferTest.java，
+各自 main 断言 + 失败 exit 1，最后打印 `BytesPattern 自测：N 通过 / 0 失败` / `StepInfer 自测：N 通过 / 0 失败`，各自 N >= 30）：
+  BytesPattern：
+    - 合法：单字节、多字节、通配在前/中/后、连写、大小写、混合分隔、4096 字节边界
+    - 非法：空串、空白、奇数位、非 hex、单问号、"???"、超长
+    - format 往返：parse(format(x)) 得到同样 pat/mask
+    - hasFixedByte 真/假（全 ?? 假、含一个精确字节真）
+  StepInfer：
+    - 等差 8 字节的地址 → 8；等差 16 → 16；等差 4 → 4
+    - 乱序输入 → 仍能推断（先排序）
+    - 长度 0/1/2 → 0；全相同地址 → 0；差 > 64 → 0；单一差只出现 1 次 → 0
+    - 并列差时 4 的倍数优先、再取小的
+
+跑法：bash payload/java/test.sh → 五个测试都跑，最后 5 行分别是五个自测行（都 0 失败）。
+   JDK11 = "/d/Program Files/Eclipse Adoptium/jdk-11.0.26.4-hotspot"，javac -encoding UTF-8，java -Dfile.encoding=UTF-8
+
+完成判定：test.sh 五个测试全过（ValueFormat 480 / HexCodec 139 / ProbeResult 107 不回归）。
+最后一段话汇报：规则细节、实测回显。

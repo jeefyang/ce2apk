@@ -1,0 +1,43 @@
+仓库 D:/my/ce2apk。任务：M3 的 UI —— 探针入口、进度、结果面板、一键跟进动作。
+
+只允许改 payload/android/**。不要动 payload/java/**、payload/native/**、core/**、tools/**、docs/**。
+
+先读：
+  payload/java/src/com/ce2apk/core/Native.java     ← 新增 4 个探针方法（probeStart/probeCancel/probeRunning/probeResult）
+  payload/java/src/com/ce2apk/core/ProbeResult.java← verdict 解析 + describe() + suggestedAction()（**由别人实现**，你只调用；
+                                                     请把 Native.java 和 ProbeResult.java 的最新版原样再拷一份进
+                                                     payload/android/lib/src/main/java/com/ce2apk/core/）
+  payload/android/lib/src/main/java/com/ce2apk/ui/Panel.java（搜索页 + 地址表 + 内存页已接 Native）
+  docs/03-Payload-载荷.md §3.4 F-501~F-507 与「判读表」
+
+要做的事：
+1) 探针入口：
+   - 地址表每行加一个「探针」按钮（跟 HEX / 冻结 并排），点它：
+       Native.probeStart(addr, type, 2000) → 若返回 1，显示进度态（按钮变「探测中… 取消」，
+       点它调 Native.probeCancel()）；每 200ms 用 probeRunning()/probeResult() 轮询（后台线程，不要主线程 sleep）
+   - 搜索页结果行长按或一个「探」小按钮也能发起（你选一个，别破坏现有 + 号/行点击）
+2) 结果面板：
+   - probeResult() 出来后 → ProbeResult.parse(...) → 显示：
+       describe() 的中文结论（比如「每帧重算（≈17ms 恢复）」「稳定」）
+       + verdict 原始值 + samples/changes/periodMs
+   - 结论面板上给「一键动作」按钮，按 suggestedAction() 来：
+       "freeze"          → 调 Native.freeze(addr, type, 当前值)
+       "search_restored" → 切到搜索页并把输入框填上恢复后的值（用 ValueFormat.format(...)）
+       "remove"          → 从地址表移除这一条
+       "none"            → 不放按钮/或放个「知道了」
+   - RESTORE_FAILED 要用警告样式明显提示「原值没恢复回去」
+3) 发探针期间不能卡 UI；不弹系统输入法；不要 XML 资源。
+4) 真 build + 真上模拟器：
+   先 gradle：cd D:/my/ce2apk/payload/android && JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot' \
+       /d/tools/gradle-8.11.1/bin/gradle --no-daemon assembleDebug --console=plain
+   再注入：bash tools/m0/build.sh && bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk D:/my/ce2apk/payload/native/out/libscan-x86_64.so
+       && bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+   （native 那边也在改。如果 payload/native 正在变导致 so 编不出来，就用现有的 out/libscan-x86_64.so；
+     如果连 so 都没有，可以先把 UI 编过 + 截 UI 图，然后在汇报里说清楚哪步没跑成）
+   用 adb 模拟点按：打开面板 → 地址表 → 加一个地址 → 点「探针」→ 等 2 秒 → 截结果面板。
+   截图存 docs/screenshots/：m3-probe-progress.png、m3-probe-result.png
+   把 logcat 里的 [ui] / [overlay] 行贴汇报里。
+5) 更新 payload/android/README.md
+
+完成判定：gradle assembleDebug 成功；两张截图生成；真的调用了 Native.probeStart / ProbeResult.parse / suggestedAction。
+最后一段话汇报：改的文件、截图、build 回显、没做完的。

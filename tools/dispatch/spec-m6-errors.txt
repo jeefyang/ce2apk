@@ -1,0 +1,37 @@
+仓库 D:/my/ce2apk。任务：实现 PatcherErrors（错误码 → 中文提示 + 建议动作）+ 主机自测。
+
+只允许改：
+  patcher/core/src/com/ce2apk/patcher/PatcherErrors.java
+  patcher/core/test/PatcherErrorsTest.java
+  patcher/core/test_errors.sh
+不要碰 patcher/core/src/com/ce2apk/patcher/Patcher.java（codex 在写）、其它任何目录。
+
+先读：patcher/core/src/com/ce2apk/patcher/PatcherErrors.java（桩，常量与签名别动）+ docs/02-Patcher-注入打包器.md 的错误码表。
+
+要做的：
+1) message(code)：每个已有常量给一句中文「发生了什么」，不要空、不要重复。
+   参考（自己润色）：
+     OK                     → "可以注入"
+     ERR_NOT_APK            → "这不是一个 APK 文件"
+     ERR_NO_MANIFEST        → "APK 里找不到 AndroidManifest.xml"
+     ERR_AXML_MALFORMED     → "AndroidManifest.xml 解析失败（AXML 结构坏了）"
+     ERR_FINAL_CLASS        → "目标的 Application 是 final 类，无法继承"
+     ERR_SPLIT              → "这是 split / 多 APK 包，暂不支持"
+     ERR_NO_DEX             → "APK 里没有 classes*.dex"
+     ERR_MIN_SDK_TOO_LOW    → "minSdk 太低（< 24）"
+     ERR_ZIP_FAILED         → "重写 APK（ZIP）失败"
+     ERR_ALIGN_FAILED       → "对齐失败"
+     ERR_SIGN_FAILED        → "签名失败"
+     ERR_SELFCHECK_FAILED   → "产物自检没通过"
+     ERR_NO_PAYLOAD         → "缺少载荷（dex 或 so）"
+     ERR_IO                 → "读写文件出错"
+2) advice(code)：每个常量一句可执行建议（例："请换一个官方渠道下载的完整 APK"）。
+   未知 code（比如 "XYZ"、null、""）→ advice 返回 "请把错误码反馈给开发者"，message 返回 "未知错误：" + code（code 为 null 时写 "未知错误"）
+3) 自测（PatcherErrorsTest.java，main 断言，最后打印 `PatcherErrors 自测：N 通过 / 0 失败`，N >= 40）：
+   - 每个常量：message 非 null 非空；advice 非 null 非空；不同 code 的 message 互不相同
+   - 未知 code / null / "" 的行为
+   - 反射遍历 PatcherErrors 的所有 public static final String 常量：每个都能拿到非空 message/advice（把常量和实现绑死，以后加常量忘了改会挂）
+4) 跑：bash patcher/core/test_errors.sh（JDK11 javac/java，-encoding UTF-8），必须真跑贴回显
+
+完成判定：test_errors.sh 打印 N 通过 / 0 失败（N>=40）。
+最后一段话汇报：回显、未知 code 语义。

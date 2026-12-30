@@ -1,0 +1,2 @@
+23368db7c40278cfab512399ddc01f2ec2c0199ed2b4233e07f83db80703ccfb *CE2APK-Patcher-debug.apk
+2c133b2d02d7878525e0cb5c46493d2412e21c6e9cfe83cfd742154fdc11d1d3 *CE2APK-Game-arm64-test.apk

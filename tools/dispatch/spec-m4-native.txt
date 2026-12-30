@@ -1,0 +1,46 @@
+仓库 D:/my/ce2apk。任务：M4/M5 的 native 部分 —— 字节搜索、撤销一层、进度、取消。
+
+可改文件（只这些）：
+  payload/native/**                                 （scan_session.c/h、jni_scan.c、新文件、build.sh、README）
+  payload/java/src/com/ce2apk/core/Native.java      （只能加方法）
+  payload/java/src/com/ce2apk/Boot.java             （onCreate 里加 m4 冒烟 try/catch）
+不要碰 payload/android/**、core/**、tools/**、docs/**、payload/java/src/com/ce2apk/core/{BytesPattern,StepInfer}.java。
+
+契约（Native.java 末尾新加的 4 个方法，签名已写死）：
+  long scanFirstBytes(byte[] pat, byte[] mask)   // 步长 1，mask[i]==0 是 ??
+  int  scanUndo()                                 // 1 成功 0 无可撤
+  int  scanCancel()                               // 1 确实取消了 0 没在扫
+  int  scanProgress()                             // 0..100，没在扫返回 -1
+
+要求：
+1) scanFirstBytes：
+   - 调 core/c 的 ce2_engine_first_bytes（已有，支持 pat/mask），跨所有 scannable 区域，合并候选
+   - pat.length == mask.length、长度 1..4096，否则返回 -1；全是通配（mask 全 0）→ 返回 -1
+2) scanUndo：
+   - 在 scan_session 里保留「上一轮候选」的一份拷贝（包括 raw）；scanNext / scanFirst 之前把当前候选存进 undo 槽
+   - scanUndo() 交换回来并返回 1；没有可撤的返回 0
+   - 注意内存：只留一层（docs M4），大候选集时如果内存不够，undo 就放弃（返回 0）不要 OOM
+3) scanCancel / scanProgress：
+   - 在 scanFirst / scanNext / scanFirstBytes 的循环里周期性检查一个原子标志
+   - scanCancel() 置标志并等它退出（或立即返回 1，扫描线程尽快退出）→ 候选状态保持「上一轮」不破坏
+   - scanProgress() 返回 0..100（按已处理区域字节数/总字节数估算；空闲 -1）
+   - 因为 JNI 调用会阻塞，UI 会在后台线程调 scanFirst，然后另一个线程调 scanProgress/scanCancel
+     → 这些函数要线程安全（atomic / mutex，不要卡死）
+4) 内存预算：候选表上限保持现在的行为；超过时返回 -1（不要静默截断）
+5) 冒烟（设备验证，必须真跑，模拟器在跑）：
+   Boot.onCreate 加 m4 冒烟（try/catch）：
+     - 用 int[4096] 数组铺一段带唯一标记的字节（例如 4 个连续 int：0x11223344, 0x55667788, ...），
+       然后用 scanFirstBytes 搜这 8 个字节（pat = 11 22 33 44 55 66 77 88，mask 全 0xFF）
+       → log 命中数，readRaw 读回来核对，然后 scanUndo() → resultCount() 应该回到上一轮的值
+     - 再测 scanProgress/scanCancel：起一个 scanFirst（大范围）→ 另一线程取消，看 scanCancel 返回 1
+       （如果时间不好卡，就直接打印 scanProgress 空闲时是 -1）
+     - 打印一行 [boot] m4_bytes=... m4_undo=... m4_progress=... m4_cancel=...
+   - 跑：bash payload/native/build.sh && bash tools/m0/build.sh &&
+         bash tools/m0/run.sh fixtures/hello.apk out/hello-so.apk payload/native/out/libscan-x86_64.so &&
+         bash tools/m0/verify.sh out/hello-so.apk com.ce2apk.hello
+     把真实回显贴 README
+
+回归：hermit 仍 exit 3、不带 so 仍 OK、payload/java/test.sh 仍过（726 项）。
+
+完成判定：三 ABI build OK、verify PASS、logcat 有 m4_* 行。
+最后一段话汇报：改的文件、回显、限制。

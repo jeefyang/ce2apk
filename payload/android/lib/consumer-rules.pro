@@ -1,0 +1,2 @@
+-keep class com.ce2apk.Boot { *; }
+-keep class com.ce2apk.ui.** { *; }

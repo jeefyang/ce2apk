@@ -1,0 +1,34 @@
+# 构建产物 / 大文件（不入库）
+/out/
+/compat/apks/
+/core/build/
+/patcher/core/test/build/
+/patcher/android/build/
+/patcher/android/app/build/
+/patcher/android/.gradle/
+/payload/android/build/
+/payload/android/lib/build/
+/payload/android/.gradle/
+/tools/m0/out/
+/tools/m0/build/*
+!/tools/m0/build/payload.dex
+
+# 本机配置
+local.properties
+*.iml
+.idea/
+.gradle/
+
+# 会话 / 评审草稿（非项目文件）
+/orca_ctx.json
+/.[a-z0-9-]*spec*.txt
+/.r[0-9]-*.txt
+
+# 杂项
+*.idsig
+*.log
+.DS_Store
+Thumbs.db
+
+# C 自测二进制
+/core/c/out/

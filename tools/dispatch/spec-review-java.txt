@@ -1,0 +1,25 @@
+仓库 D:/my/ce2apk。**只读代码审查，不改任何文件。** 你是顶级 Android/Java 工程师，审这几块 Java 代码。
+
+审查范围：
+  patcher/core/src/com/ce2apk/patcher/**（Patcher/Axml/ApkZip/Signer/SelfCheck/PatcherErrors/TamperScan）
+  payload/java/src/com/ce2apk/core/**（Native 契约、ValueFormat、HexCodec、ProbeResult、BytesPattern、StepInfer）
+  payload/java/src/com/ce2apk/Boot.java
+
+关注（按重要性）：
+  1. 正确性 bug：AXML 解析/编辑的边界（资源 map 排序、字符串池、chunk 长度、0xFFFFFFFF 哨兵）、
+     ZIP 重写（对齐计算、extra field、数据描述符 bit3、duplicate entry）、dex 编号、签名输入（v1/v2/v3）
+  2. Android 兼容性：Java 9+ API、Android API 24 上行为、无资源 UI 的坑
+  3. 输入健壮性：ValueFormat.parse / BytesPattern.parse / ProbeResult.parse 的异常路径（null、超大数字、
+     溢出、Unicode 空白、`+5`、`0x`、负数 hex…）
+  4. 逻辑错误：StepInfer 的并列/边界、TamperScan 排序稳定性、ProbeResult 缺省字段
+  5. 安全/健壮：路径穿越（zip entry 名）、zip bomb、超大 APK OOM 风险、签名失败后的半成品
+  6. 明显性能问题
+
+输出格式（直接发 worker_done 报告）：
+  逐条：
+  [P0/P1/P2] 标题
+  位置：文件:行号
+  问题：
+  证据：贴那一小段代码
+  修法：
+  最多 12 条，按严重度排；P2 最多 4 条。不要空话。

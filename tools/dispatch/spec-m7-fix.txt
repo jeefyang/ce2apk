@@ -1,0 +1,27 @@
+仓库 D:/my/ce2apk。任务：修一个 **Android 兼容性 bug** + 顺手把一处性能数字再量清楚。
+
+问题（antigravity 在 M7 报的）：
+  patcher/core 的 ApkZip.read 用了 InputStream.readAllBytes() —— 这是 Java 9 API，Android API 30 上没有，
+  跑在手机上会 NoSuchMethodError。
+  → 请审计整个 patcher/core/src/** 用到的 Java 9+ API（readAllBytes / transferTo / List.of / Set.of / Map.of /
+    String.isBlank / String.strip / Files.readString / Path.of / Optional.isEmpty / InputStream.readNBytes …），
+    全部换成 Java 8 / Android API 24 可用的写法。
+  → 检查方式：你可以用 `--release 8` 编译 patcher/core（javac --release 8）看有没有不兼容 API（readAllBytes 在 --release 8 会报错）。
+    把 patcher/core/test.sh 里的 javac 改成 --release 8（如果会打破别的，就单独跑一次 --release 8 的检查并写进 test.sh）。
+  → 跑一遍 patcher/core/test.sh 证明还全过（61 条 + 其它）。
+
+性能（第二次量，把数字讲清楚）：
+  - 现在 32 MiB 全保留候选（8,388,608 个）的 scanNext 是 424 ms，超标（目标 ≤ 20ms）。
+  - 请量一个**真实形态**：先 scanFirst 让候选缩小（比如几万条），再测 scanNext 的耗时；
+    另外测 scanNext 在候选 1 万 / 10 万 / 100 万 时的耗时曲线，写进 payload/native/README.md。
+  - 如果能低成本优化 scanNext 内循环（比如减少分支、按 4 字节对齐批量读），试一下，把前后数字都写进 README；
+    如果优化不明显，如实写「瓶颈是候选遍历本身，达标需要稀疏化/位图，留待后续」。
+
+只允许改：
+  patcher/core/**（src、test、test.sh、README.md）
+  payload/native/**（如果你做 scanNext 优化或只是加测量）
+不要碰 payload/java/**、payload/android/**、patcher/android/**、tools/**、docs/**。
+
+完成判定：patcher/core 以 --release 8 编译通过；test.sh 全过（Patcher 61 + PatcherErrors 202 + TamperScan 281，各按自己的脚本跑）；
+README 有新的性能数字。
+最后一段话汇报：改了什么、回显、数字。
