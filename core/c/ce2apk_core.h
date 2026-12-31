@@ -34,6 +34,7 @@ extern "C" {
 #define CE2_TYPE_I64 3
 #define CE2_TYPE_F32 4
 #define CE2_TYPE_F64 5
+#define CE2_TYPE_ALL 6
 
 /* ------------------------------------------------------------------ *
  * 扫描模式（与 Engine.java 同号）
@@ -50,8 +51,9 @@ extern "C" {
 #define CE2_SAME    6
 #define CE2_UP      7
 #define CE2_DOWN    8
-#define CE2_INC_BY  9
-#define CE2_DEC_BY  10
+#define CE2_INC_BY    9
+#define CE2_DEC_BY    10
+#define CE2_XOR_EXACT 11
 
 /* 首次扫描分块大小（字节）；块末尾再读 (elem_size-1) 字节的重叠区 */
 #define CE2_CHUNK_DEFAULT ((int64_t)(2 * 1024 * 1024))
@@ -88,6 +90,7 @@ void ce2_mem_write_raw(Ce2Mem *m, int64_t off, int size, uint64_t raw);
  * Types —— 解码 / 范围 / 比较辅助（对应 Types.java）
  * ================================================================== */
 int     ce2_type_size(int type);                       /* 1/2/4/8（未知类型按 8，同 Java default） */
+uint64_t ce2_type_mask(int type);                      /* 类型位宽掩码：I8=0xFF, I16=0xFFFF, I32/F32=0xFFFFFFFF, I64/F64=UINT64_MAX */
 int     ce2_type_is_float(int type);                   /* F32 / F64 */
 int64_t ce2_type_signed(uint64_t raw, int type);       /* 有符号补码解码 */
 double  ce2_type_as_double(uint64_t raw, int type);    /* F32→float→double，F64→double，整数→signed */
@@ -132,6 +135,12 @@ int64_t ce2_engine_first(Ce2Engine *e, const Ce2Mem *m, int mode, double v1, dou
 
 /* 再次扫描：EXACT/CHANGED/SAME/UP/DOWN/INC_BY/DEC_BY。返回候选数，-1 表示 OOM。 */
 int64_t ce2_engine_next(Ce2Engine *e, const Ce2Mem *m, int mode, double v1);
+
+/* XOR 加密再次扫描（仅整数类型 I8..I64）：保留 ((cur_raw ^ old_raw) & mask) == (delta & mask)。 */
+int64_t ce2_engine_next_xor(Ce2Engine *e, const Ce2Mem *m, uint64_t delta);
+
+/* 范围再次扫描（支持浮点近似范围如 [12.25, 12.35] 与整数闭区间）：保留落在 [low, high] 的候选。 */
+int64_t ce2_engine_next_between(Ce2Engine *e, const Ce2Mem *m, double low, double high);
 
 /* 字节序列搜索：pat 是模式字节，mask[i]!=0 表示第 i 字节必须等于 pat[i]，==0 是 `??` 通配。
  * 步长 1，不分对齐。返回命中数，-1 表示 OOM。 */

@@ -1,5 +1,6 @@
 package com.ce2apk.core;
 
+import java.math.BigDecimal;
 import java.util.Locale;
 
 /**
@@ -8,45 +9,6 @@ import java.util.Locale;
  *   - 全局一个 hex 开关（0x）：显示与输入都按它走
  *   - f32 / f64 强制十进制（hex 开关对浮点无效）
  *   - 整数支持十进制与十六进制解析；越界返回 null
- *
- * <h3>raw 位模式约定（format 的输入）</h3>
- * {@code raw} 是内存按小端解码出来的原始位模式，按「<b>该类型位宽截断后的无符号值</b>」约定：
- * <ul>
- *   <li>i8  : 取 raw 的 bit0..7   （-1 时 raw = 0xFF）</li>
- *   <li>i16 : 取 raw 的 bit0..15  （-1 时 raw = 0xFFFF）</li>
- *   <li>i32 : 取 raw 的 bit0..31  （-1 时 raw = 0xFFFFFFFF）</li>
- *   <li>i64 : 全部 64 位        （-1 时 raw = 0xFFFFFFFFFFFFFFFF）</li>
- *   <li>f32 : bit0..31 是 IEEE-754 binary32 位模式</li>
- *   <li>f64 : 全部 64 位是 IEEE-754 binary64 位模式</li>
- * </ul>
- * 高位垃圾（例如调用方把 i8 的 -1 符号扩展成 0xFFFFFFFFFFFFFF80 传进来）会被掩码忽略，
- * 结果与传 0xFF 一致 —— 也就是「按位宽截断」是格式化前必经的一步。
- *
- * <h3>显示（format）</h3>
- * <ul>
- *   <li>整数 + hexMode=true  → {@code "0x"} + 大写十六进制，补零到 i8:2 / i16:4 / i32:8 / i64:16 位，
- *       显示的是<b>无符号位模式</b>（i8 的 -1 显示 {@code 0xFF}）</li>
- *   <li>整数 + hexMode=false → 有符号十进制（i64 的 -9223372036854775808 正常输出）</li>
- *   <li>f32 / f64 → 永远十进制，hexMode 被忽略；f32 用 {@link Float#toString(float)} 语义
- *       （0.1f 显示 {@code 0.1}，不出现 {@code 0.10000000149011612} 这种噪声）</li>
- * </ul>
- *
- * <h3>输入（parse）</h3>
- * <ul>
- *   <li>前后空白忽略；不接受正号 {@code '+'}；不接受 {@code 1_000} 这种 Java 下划线写法</li>
- *   <li>{@code 0x} / {@code 0X} 前缀：<b>无论 hexMode</b> 一律按十六进制解析</li>
- *   <li>整数 + hexMode=true 时，没有前缀的 {@code "FF"} 也按十六进制解析（键盘敲 FF 就是 255 的位模式）</li>
- *   <li>整数十六进制输入按<b>无符号位模式</b>解析再按位宽校验，随后转成有符号值（CE 风格）：
- *       i8 的 {@code "FF"} → -1，{@code "80"} → -128，{@code "100"} → null（超位宽）；
- *       i64 的 {@code "FFFFFFFFFFFFFFFF"} → -1</li>
- *   <li>整数十六进制带负号（{@code "-0x10"}）：按「数值取负」语义，即 -16，结果必须落在该类型有符号范围内
- *       （i8 的 {@code "-FF"} → null，{@code "-80"} → -128）</li>
- *   <li>整数十进制输入按有符号十进制解析，越界返回 null（i8: -128..127 等）</li>
- *   <li>浮点忽略 hexMode，只接受十进制（{@code "0x1"} → null）；NaN / Infinity 字面量不被接受；
- *       f32 溢出（|v| &gt; Float.MAX_VALUE，即舍入成 Infinity）→ null</li>
- *   <li>空串 / 只有负号 / 非法字符 / 整数收到 {@code "1.5"} → null</li>
- * </ul>
- * 未知 type 一律抛 {@link IllegalArgumentException}。
  */
 public final class ValueFormat {
     private ValueFormat() {}
@@ -113,6 +75,18 @@ public final class ValueFormat {
             return sb.toString();
         }
         return Long.toString(signExtend(u, bits));
+    }
+
+    /** 无符号格式化（T_I8 -> 0..255, T_I16 -> 0..65535, T_I32 -> 0..4294967295；i64/浮点回退原 format） */
+    public static String formatUnsigned(long raw, int type, boolean hex) {
+        checkType(type);
+        if (type == Native.T_I8 || type == Native.T_I16 || type == Native.T_I32) {
+            if (hex) return format(raw, type, true);
+            int bits = intBits(type);
+            long u = raw & mask(bits);
+            return Long.toString(u);
+        }
+        return format(raw, type, hex);
     }
 
     /** 十进制浮点字面量：可选负号 + 数字 + 可选小数点 + 可选指数；不接受正号 / 0x / NaN / Infinity */
@@ -215,7 +189,82 @@ public final class ValueFormat {
         return signExtend(u, bits);                        // 无符号位模式 → 有符号值（i8 "FF" → -1）
     }
 
-    /** 类型显示名（i8 / i16 / i32 / i64 / f32 / f64） */
+    /**
+     * 解析无符号整数输入并返回按 type 有符号补码扩展的 long（可直接传 Native.scanFirstLong / writeLong）。
+     * 超出无符号范围或非法输入（含负号/正号/小数/浮点类型）返回 null。
+     */
+    public static Long parseUnsignedIntToSignedLong(String text, int type, boolean hex) {
+        checkType(type);
+        if (text == null || isFloat(type)) return null;
+        String s = text.trim();
+        if (s.isEmpty() || s.startsWith("-") || s.startsWith("+")) return null;
+
+        boolean prefix = s.startsWith("0x") || s.startsWith("0X");
+        String body = prefix ? s.substring(2) : s;
+        if (body.isEmpty()) return null;
+
+        int bits = intBits(type);
+        if (prefix || hex) {
+            if (!HEX_DIGITS_RE.matcher(body).matches()) return null;
+            Long uObj = parseUnsignedHexLong(body);
+            if (uObj == null) return null;
+            long u = uObj.longValue();
+            if (bits < 64 && (u & ~mask(bits)) != 0) return null;
+            return Long.valueOf(signExtend(u, bits));
+        }
+
+        if (!DEC_INT_RE.matcher(body).matches()) return null;
+        if (bits < 64) {
+            long u;
+            try {
+                u = Long.parseLong(body);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (u < 0L || u > mask(bits)) return null;
+            return Long.valueOf(signExtend(u, bits));
+        }
+
+        // 64 位无符号十进制（API 24 安全，不调用 Long.parseUnsignedLong）
+        // 2^64 - 1 = 18446744073709551615 => div10 = 1844674407370955161, rem = 5
+        long acc = 0L;
+        final long maxDiv10 = 1844674407370955161L;
+        for (int i = 0; i < body.length(); i++) {
+            int d = body.charAt(i) - '0';
+            if (compareUnsignedLong(acc, maxDiv10) > 0) return null;
+            if (acc == maxDiv10 && d > 5) return null;
+            acc = acc * 10L + d;
+        }
+        return Long.valueOf(acc);
+    }
+
+    /**
+     * 计算浮点近似搜索区间 [low, high]：
+     * "100" -> [99.5, 100.5], "12.3" -> [12.25, 12.35], "-5.25" -> [-5.255, -5.245]。
+     * 非法数字返回 null。
+     */
+    public static double[] floatApproxBounds(String text) {
+        if (text == null) return null;
+        String s = text.trim();
+        if (s.isEmpty() || !FLOAT_RE.matcher(s).matches()) return null;
+        BigDecimal bd;
+        try {
+            bd = new BigDecimal(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        int scale = bd.scale();
+        if (scale < -300 || scale > 300) return null;
+        BigDecimal eps = BigDecimal.valueOf(5L).scaleByPowerOfTen(-(scale + 1));
+        double lo = bd.subtract(eps).doubleValue();
+        double hi = bd.add(eps).doubleValue();
+        if (Double.isNaN(lo) || Double.isInfinite(lo) || Double.isNaN(hi) || Double.isInfinite(hi)) {
+            return null;
+        }
+        if (lo > hi) return null;
+        return new double[]{lo, hi};
+    }
+
     /** API 21+ 安全无符号 64 位十六进制解析（避免 API 26 Long.parseUnsignedLong） */
     public static Long parseUnsignedHexLong(String digits) {
         if (digits == null || digits.isEmpty()) return null;
@@ -241,6 +290,7 @@ public final class ValueFormat {
         return Long.compare(a ^ Long.MIN_VALUE, b ^ Long.MIN_VALUE);
     }
 
+    /** 类型显示名（i8 / i16 / i32 / i64 / f32 / f64） */
     public static String typeName(int type) {
         checkType(type);
         return NAMES[type];

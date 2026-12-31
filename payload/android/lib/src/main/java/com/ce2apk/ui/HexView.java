@@ -22,8 +22,10 @@ import com.ce2apk.Boot;
 import com.ce2apk.core.HexCodec;
 import com.ce2apk.core.Native;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 
@@ -43,6 +45,9 @@ final class HexView extends LinearLayout {
     private static final int MAX_CACHED_CHUNKS = 64;
     private static final int WINDOW_HALF_BYTES = 16 * 1024;
     private static final int DEFAULT_ROWS_ABOVE_CENTER = 8; // 8 rows above target row
+    private static final int DIFF_TEXT_COLOR = 0xFFFF6B6B;
+    private static final int DIFF_BG_COLOR = 0x33FF5252;
+    private static final int DIFF_STROKE_COLOR = 0xAAFF5252;
 
     interface Host {
         void onRequestJumpAddressInput(long currentTargetAddr);
@@ -85,16 +90,25 @@ final class HexView extends LinearLayout {
     private final ListView hexListView;
     private final TextView emptyView;
     private final HexRowAdapter adapter;
+    private final HorizontalScrollView inspectorScroll;
+    private final LinearLayout inspectorBox;
+    private final TextView inspectorLine1;
+    private final TextView inspectorLine2;
 
     private final LruCache<Long, ByteChunk> chunkCache = new LruCache<>(MAX_CACHED_CHUNKS);
+    private final LruCache<Long, byte[]> prevChunkCache = new LruCache<>(MAX_CACHED_CHUNKS);
+    private final Set<Long> changedByteAddrs = new HashSet<>();
     private final Set<Long> loadingChunks = new HashSet<>();
 
+    private boolean bigEndian = false;
     private boolean narrowMode = false;
     private boolean wideToolbarMode = false;
     private boolean landscapeCompact = false;
     private int bytesPerRow = MAX_BYTES_PER_ROW;
     private boolean hasTarget = false;
     private long targetAddr = 0L;
+    private boolean hasInspectAddr = false;
+    private long inspectAddr = 0L;
     private long windowStartAddr = 0L;
     private int totalRows = 0;
     private int viewGeneration = 0;
@@ -313,7 +327,45 @@ final class HexView extends LinearLayout {
         ));
 
         addView(listHost, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Row 6: Bottom compact Data Inspector bar (reads directly from chunkCache, zero JNI calls)
+        inspectorScroll = new HorizontalScrollView(ctx);
+        inspectorScroll.setHorizontalScrollBarEnabled(false);
+        inspectorScroll.setFillViewport(true);
+        inspectorScroll.setFocusable(false);
+        inspectorScroll.setBackground(UiStyle.roundedRect(ctx, UiStyle.INSPECTOR_BG, UiStyle.BORDER_SUBTLE, 1f, 5f));
+
+        inspectorBox = new LinearLayout(ctx);
+        inspectorBox.setOrientation(VERTICAL);
+        inspectorBox.setPadding(UiStyle.dpInt(ctx, 6f), UiStyle.dpInt(ctx, 3f),
+                UiStyle.dpInt(ctx, 6f), UiStyle.dpInt(ctx, 3f));
+
+        inspectorLine1 = new TextView(ctx);
+        inspectorLine1.setTypeface(Typeface.MONOSPACE);
+        inspectorLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        inspectorLine1.setTextColor(UiStyle.TEXT_MUTED);
+        inspectorLine1.setSingleLine(true);
+        inspectorBox.addView(inspectorLine1, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+
+        inspectorLine2 = new TextView(ctx);
+        inspectorLine2.setTypeface(Typeface.MONOSPACE);
+        inspectorLine2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        inspectorLine2.setTextColor(UiStyle.TEXT_PRIMARY);
+        inspectorLine2.setSingleLine(true);
+        LayoutParams il2Lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        il2Lp.topMargin = UiStyle.dpInt(ctx, 1f);
+        inspectorBox.addView(inspectorLine2, il2Lp);
+
+        inspectorScroll.addView(inspectorBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        LayoutParams inspLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        inspLp.topMargin = gap4;
+        addView(inspectorScroll, inspLp);
+
         refreshHeaderBoxes();
+        updateInspectorBar();
     }
 
     void setLandscapeCompact(boolean compact) {
@@ -327,6 +379,7 @@ final class HexView extends LinearLayout {
         } else {
             applyToolbarLayout(compact);
         }
+        updateInspectorBar();
         adapter.notifyDataSetChanged();
     }
 
@@ -511,6 +564,18 @@ final class HexView extends LinearLayout {
         return targetAddr;
     }
 
+    void setBigEndian(boolean enabled) {
+        if (this.bigEndian == enabled) {
+            return;
+        }
+        this.bigEndian = enabled;
+        updateInspectorBar();
+    }
+
+    boolean isBigEndian() {
+        return bigEndian;
+    }
+
     void setJumpInputState(boolean focused, String draft) {
         this.jumpInputFocused = focused;
         this.jumpInputDraft = draft != null ? draft : "";
@@ -528,6 +593,7 @@ final class HexView extends LinearLayout {
         this.editingOldByte = 0;
         this.byteEditDraft = "";
         refreshHeaderBoxes();
+        updateInspectorBar();
         adapter.notifyDataSetChanged();
     }
 
@@ -544,9 +610,86 @@ final class HexView extends LinearLayout {
         this.totalRows = (WINDOW_HALF_BYTES * 2) / bytesPerRow;
     }
 
+    private boolean isAddrInCurrentWindow(long addr) {
+        if (!hasTarget || totalRows <= 0) {
+            return false;
+        }
+        long windowBytes = ((long) totalRows) * bytesPerRow;
+        long offset = addr - windowStartAddr;
+        return offset >= 0L && offset < windowBytes;
+    }
+
+    private void snapshotChunksToPrev(boolean overwriteExisting) {
+        Map<Long, ByteChunk> snapshot = chunkCache.snapshot();
+        for (Map.Entry<Long, ByteChunk> entry : snapshot.entrySet()) {
+            Long base = entry.getKey();
+            ByteChunk chunk = entry.getValue();
+            if (base == null) {
+                continue;
+            }
+            if (!overwriteExisting && prevChunkCache.get(base) != null) {
+                continue;
+            }
+            if (chunk != null && chunk.data != null) {
+                prevChunkCache.put(base, Arrays.copyOf(chunk.data, chunk.data.length));
+            } else if (overwriteExisting) {
+                prevChunkCache.remove(base);
+            }
+        }
+    }
+
+    private void putChunkAndDiff(long chunkBase, byte[] newData) {
+        ByteChunk oldChunk = chunkCache.get(chunkBase);
+        if (oldChunk != null) {
+            if (oldChunk.data != null) {
+                prevChunkCache.put(chunkBase, Arrays.copyOf(oldChunk.data, oldChunk.data.length));
+            } else {
+                prevChunkCache.remove(chunkBase);
+            }
+        }
+        byte[] prevData = prevChunkCache.get(chunkBase);
+        chunkCache.put(chunkBase, new ByteChunk(newData));
+        diffChunk(chunkBase, prevData, newData);
+    }
+
+    private void diffChunk(long chunkBase, byte[] prevData, byte[] newData) {
+        if (newData == null || prevData == null) {
+            if (!changedByteAddrs.isEmpty()) {
+                for (int i = 0; i < CHUNK_SIZE; i++) {
+                    changedByteAddrs.remove(chunkBase + i);
+                }
+            }
+            return;
+        }
+        int cmpLen = Math.min(prevData.length, newData.length);
+        for (int i = 0; i < cmpLen; i++) {
+            long addr = chunkBase + i;
+            if (newData[i] != prevData[i]) {
+                changedByteAddrs.add(addr);
+            } else if (!changedByteAddrs.isEmpty()) {
+                changedByteAddrs.remove(addr);
+            }
+        }
+        if (!changedByteAddrs.isEmpty()) {
+            int maxLen = Math.max(CHUNK_SIZE, Math.max(prevData.length, newData.length));
+            for (int i = cmpLen; i < maxLen; i++) {
+                changedByteAddrs.remove(chunkBase + i);
+            }
+        }
+    }
+
     void jumpTo(long addr) {
+        boolean leavingOldWindow = !isAddrInCurrentWindow(addr);
+        if (leavingOldWindow) {
+            this.prevChunkCache.evictAll();
+            this.changedByteAddrs.clear();
+        } else {
+            snapshotChunksToPrev(false);
+        }
         this.hasTarget = true;
         this.targetAddr = addr;
+        this.hasInspectAddr = true;
+        this.inspectAddr = addr;
         recomputeWindowBounds();
         this.viewGeneration++;
         this.chunkCache.evictAll();
@@ -555,6 +698,7 @@ final class HexView extends LinearLayout {
 
         emptyView.setVisibility(GONE);
         refreshHeaderBoxes();
+        updateInspectorBar();
         adapter.notifyDataSetChanged();
         centerOnTargetRow();
 
@@ -573,9 +717,11 @@ final class HexView extends LinearLayout {
         if (!hasTarget) {
             return;
         }
+        snapshotChunksToPrev(true);
         this.viewGeneration++;
         this.chunkCache.evictAll();
         this.loadingChunks.clear();
+        updateInspectorBar();
         adapter.notifyDataSetChanged();
         long firstChunk = alignChunk(targetAddr - 64L);
         long lastChunk = alignChunk(targetAddr + 64L);
@@ -657,10 +803,9 @@ final class HexView extends LinearLayout {
                 }
                 if (finalRc == 1) {
                     if (gen == viewGeneration) {
-                        chunkCache.put(chunkBase, new ByteChunk(finalChunk));
+                        putChunkAndDiff(chunkBase, finalChunk);
                     }
                     clearByteEditState();
-                    adapter.notifyDataSetChanged();
                     Log.i(Boot.TAG, "[ui] hex_write addr=" + formattedAddr + " val=" + formattedByte + " rc=1");
                     if (host != null) {
                         host.onByteWritten(addr, newByte);
@@ -684,11 +829,14 @@ final class HexView extends LinearLayout {
     }
 
     private void beginByteEdit(long byteAddr, int currentByteVal) {
+        this.hasInspectAddr = true;
+        this.inspectAddr = byteAddr;
         this.editingByte = true;
         this.editingByteAddr = byteAddr;
         this.editingOldByte = currentByteVal & 0xFF;
         this.byteEditDraft = "";
         refreshHeaderBoxes();
+        updateInspectorBar();
         adapter.notifyDataSetChanged();
         if (host != null) {
             host.onRequestByteEdit(byteAddr, this.editingOldByte);
@@ -717,7 +865,8 @@ final class HexView extends LinearLayout {
                     if (gen != viewGeneration) {
                         return;
                     }
-                    chunkCache.put(chunkBase, new ByteChunk(finalData));
+                    putChunkAndDiff(chunkBase, finalData);
+                    updateInspectorBar();
                     adapter.notifyDataSetChanged();
                 });
             }
@@ -761,6 +910,131 @@ final class HexView extends LinearLayout {
         }
     }
 
+    private int readCachedBytes(long addr, byte[] out, int maxLen) {
+        int count = 0;
+        for (int i = 0; i < maxLen; i++) {
+            long curAddr = addr + i;
+            if (i > 0 && curAddr == 0L) {
+                break;
+            }
+            long base = alignChunk(curAddr);
+            int off = (int) (curAddr - base);
+            ByteChunk chunk = chunkCache.get(base);
+            if (chunk == null || chunk.data == null || off < 0 || off >= chunk.data.length) {
+                break;
+            }
+            out[i] = chunk.data[off];
+            count++;
+        }
+        return count;
+    }
+
+    private void updateInspectorBar() {
+        if (inspectorLine1 == null || inspectorLine2 == null || inspectorBox == null) {
+            return;
+        }
+        Context ctx = getContext();
+        int padH = UiStyle.dpInt(ctx, 6f);
+        int padV = UiStyle.dpInt(ctx, landscapeCompact ? 2f : 3f);
+        inspectorBox.setPadding(padH, padV, padH, padV);
+        float textSp = landscapeCompact ? 9.3f : 9.8f;
+        inspectorLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+        inspectorLine2.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+
+        if (!hasTarget || !hasInspectAddr) {
+            inspectorLine1.setText((bigEndian ? "解码栏 [BE]" : "解码栏")
+                    + " | 跳转或点击任意字节实时解码 u8 / i16 / u16 / i32 / f32");
+            inspectorLine1.setTextColor(UiStyle.TEXT_MUTED);
+            inspectorLine2.setVisibility(GONE);
+            return;
+        }
+
+        byte[] buf = new byte[4];
+        int n = readCachedBytes(inspectAddr, buf, 4);
+
+        String u8Str = "—";
+        String i16Str = "—";
+        String u16Str = "—";
+        String i32Str = "—";
+        String f32Str = "—";
+
+        if (n >= 1) {
+            int u8 = buf[0] & 0xFF;
+            u8Str = Integer.toString(u8);
+        }
+        if (n >= 2) {
+            int u16 = bigEndian
+                    ? (((buf[0] & 0xFF) << 8) | (buf[1] & 0xFF))
+                    : ((buf[0] & 0xFF) | ((buf[1] & 0xFF) << 8));
+            short i16 = (short) u16;
+            i16Str = Short.toString(i16);
+            u16Str = Integer.toString(u16);
+        }
+        if (n >= 4) {
+            int i32 = bigEndian
+                    ? (((buf[0] & 0xFF) << 24)
+                            | ((buf[1] & 0xFF) << 16)
+                            | ((buf[2] & 0xFF) << 8)
+                            | (buf[3] & 0xFF))
+                    : ((buf[0] & 0xFF)
+                            | ((buf[1] & 0xFF) << 8)
+                            | ((buf[2] & 0xFF) << 16)
+                            | ((buf[3] & 0xFF) << 24));
+            i32Str = Integer.toString(i32);
+            f32Str = formatCompactFloat(Float.intBitsToFloat(i32));
+        }
+
+        String addrText = HexCodec.formatAddr(inspectAddr) + (bigEndian ? " [BE]" : "");
+        int addrColor = editingByte ? UiStyle.HEX_AMBER : UiStyle.ACCENT;
+
+        if (landscapeCompact) {
+            inspectorLine1.setText(
+                    addrText
+                            + " | u8:" + u8Str
+                            + "  i16:" + i16Str
+                            + "  u16:" + u16Str
+                            + "  i32:" + i32Str
+                            + "  f32:" + f32Str
+            );
+            inspectorLine1.setTextColor(n > 0 ? UiStyle.TEXT_PRIMARY : UiStyle.TEXT_MUTED);
+            inspectorLine2.setVisibility(GONE);
+        } else {
+            inspectorLine1.setText(addrText + " | u8:" + u8Str + "  i16:" + i16Str + "  u16:" + u16Str);
+            inspectorLine1.setTextColor(addrColor);
+            inspectorLine2.setText("i32:" + i32Str + "  f32:" + f32Str);
+            inspectorLine2.setTextColor(n >= 4 ? UiStyle.TEXT_PRIMARY : UiStyle.TEXT_MUTED);
+            inspectorLine2.setVisibility(VISIBLE);
+        }
+    }
+
+    private static String formatCompactFloat(float f) {
+        if (Float.isNaN(f)) {
+            return "NaN";
+        }
+        if (Float.isInfinite(f)) {
+            return f > 0f ? "+Inf" : "-Inf";
+        }
+        if (f == 0f) {
+            return "0";
+        }
+        float abs = Math.abs(f);
+        if (abs >= 1e6f || abs < 1e-3f) {
+            return String.format(Locale.US, "%.3e", f);
+        }
+        String s = String.format(Locale.US, "%.4f", f);
+        if (s.indexOf('.') >= 0) {
+            int end = s.length();
+            while (end > 0 && s.charAt(end - 1) == '0') {
+                end--;
+            }
+            if (end > 0 && s.charAt(end - 1) == '.') {
+                end--;
+            }
+            s = s.substring(0, end);
+        }
+        return s;
+    }
+
     private static long alignChunk(long addr) {
         return addr & ~((long) (CHUNK_SIZE - 1));
     }
@@ -770,6 +1044,8 @@ final class HexView extends LinearLayout {
         private static final int CELL_STATE_NONE = 0;
         private static final int CELL_STATE_TARGET = 1;
         private static final int CELL_STATE_EDITING = 2;
+        private static final int CELL_STATE_CHANGED = 3;
+        private static final int CELL_STATE_TARGET_CHANGED = 4;
 
         private final class RowHolder {
             final LinearLayout row;
@@ -778,6 +1054,8 @@ final class HexView extends LinearLayout {
             final TextView[] byteTvs = new TextView[MAX_BYTES_PER_ROW];
             final Drawable[] targetBgs = new Drawable[MAX_BYTES_PER_ROW];
             final Drawable[] editingBgs = new Drawable[MAX_BYTES_PER_ROW];
+            final Drawable[] changedBgs = new Drawable[MAX_BYTES_PER_ROW];
+            final Drawable[] targetChangedBgs = new Drawable[MAX_BYTES_PER_ROW];
             final int[] cellBgState = new int[MAX_BYTES_PER_ROW];
             final long[] boundByteAddrs = new long[MAX_BYTES_PER_ROW];
             final int[] boundByteVals = new int[MAX_BYTES_PER_ROW];
@@ -795,6 +1073,8 @@ final class HexView extends LinearLayout {
                     final int idx = i;
                     targetBgs[i] = UiStyle.roundedRect(ctx, UiStyle.ACCENT_BG, UiStyle.ACCENT, 1.1f, 3f);
                     editingBgs[i] = UiStyle.roundedRect(ctx, UiStyle.HEX_AMBER_BG, UiStyle.HEX_AMBER, 1.2f, 3f);
+                    changedBgs[i] = UiStyle.roundedRect(ctx, DIFF_BG_COLOR, DIFF_STROKE_COLOR, 1.0f, 3f);
+                    targetChangedBgs[i] = UiStyle.roundedRect(ctx, DIFF_BG_COLOR, UiStyle.ACCENT, 1.2f, 3f);
                     cellBgState[i] = CELL_STATE_NONE;
                     this.byteTvs[i].setOnClickListener(v -> {
                         if (boundReadable[idx]) {
@@ -825,6 +1105,10 @@ final class HexView extends LinearLayout {
                 cellBgState[i] = state;
                 if (state == CELL_STATE_EDITING) {
                     byteTvs[i].setBackground(editingBgs[i]);
+                } else if (state == CELL_STATE_TARGET_CHANGED) {
+                    byteTvs[i].setBackground(targetChangedBgs[i]);
+                } else if (state == CELL_STATE_CHANGED) {
+                    byteTvs[i].setBackground(changedBgs[i]);
                 } else if (state == CELL_STATE_TARGET) {
                     byteTvs[i].setBackground(targetBgs[i]);
                 } else {
@@ -960,10 +1244,14 @@ final class HexView extends LinearLayout {
 
                     boolean isEditingCell = editingByte && byteAddr == editingByteAddr;
                     boolean isTargetCell = hasTarget && byteAddr == targetAddr;
+                    boolean isChangedCell = !changedByteAddrs.isEmpty() && changedByteAddrs.contains(byteAddr);
 
                     if (isEditingCell) {
                         cell.setTextColor(UiStyle.HEX_AMBER);
                         holder.setCellBgState(i, CELL_STATE_EDITING);
+                    } else if (isChangedCell) {
+                        cell.setTextColor(DIFF_TEXT_COLOR);
+                        holder.setCellBgState(i, isTargetCell ? CELL_STATE_TARGET_CHANGED : CELL_STATE_CHANGED);
                     } else if (isTargetCell) {
                         cell.setTextColor(UiStyle.TEXT_PRIMARY);
                         holder.setCellBgState(i, CELL_STATE_TARGET);

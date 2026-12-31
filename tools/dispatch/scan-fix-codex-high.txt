@@ -1,0 +1,25 @@
+【任务（codex，高 effort）：修复「扫描/改值不生效」根因，并重打带修复的 Retra 补丁包】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+## 已知上下文（上一轮 codex 排查）
+- RetroArch（pid 22915）+ mGBA 核 + `Breakout.gba`：真实分数地址 `0x7B957D48A01C`（EWRAM 缓冲 288KB 匿名区偏移 0x4001C）。用 `/proc/pid/mem` 直接写：**局内**写 9999 → 画面立刻显示 9999；**结算画面**写 → 画面不重绘。→ RetroArch 扫描/写入路径本身 OK，只是结算画面不重绘。
+- 未解决：主人的 **Retra（com.retra.emulator，v1.5.2 补丁版）+ 口袋妖怪**：`i32 精确` 首扫金币 3000 有命中；花掉 100 后输入 2900 → 再次搜索 **命中 0**；i8/i16/i32 都试了；改候选游戏里数值不动。Retra 原版 manifest 无独立 `android:process`；`libemulator.so` 有 `ASharedMemory_create` 等符号；AVD 上 Retra 游戏库是空的（DocumentsUI 点不动导不进 ROM），所以一直没能在 Retra 里复现。
+## 本轮新条件
+- 已下载更好测的回合制 GBA 游戏 **Minesweeper**：本地 `compat/apks/gba/gba-minesweeper-1.0.0.gba`，已 push 到设备 `/sdcard/Download/gba-minesweeper-1.0.0.gba`（也可用之前的 `Breakout.gba`）。Minesweeper 操作：D-pad 移动光标，A 开格，**B 插旗**（剩余雷数减 1），L/R chord，Select 重开，Start 回菜单；数值在回合之间是静止的，适合扫 首扫 N → 插旗 → 再次搜索 N-1 验证。
+- `dist/CE2APK-Retra-v1.5.2-patched.apk` 是刚用上一版 payload 打的 Retra 补丁包；emulator-5554（x86_64，adb root 可用）。
+## 任务
+1. **让测试在 Retra 里跑起来**（优先）：可以用 root 往 Retra 的 `/data/data/com.retra.emulator/` 注入——数据库 `databases/retra_rom_identity.db`（表 `rom_records`，字段含 rom_id/platform/display_name/file_name/source_uri/current_file_uri/launch_path/file_size/...；当前 0 行）；或看看 Retra 是否支持把 ROM 拷进它管理的目录/DB 后 UI 自动扫出来；也可以给系统 DocumentsUI 授权/换方式（比如 `am start` 带 ACTION_OPEN_DOCUMENT? 或给 DocumentsUI 换用 `content` 直接 insert?）。目标：Retra 能启动 Minesweeper（或口袋妖怪 `hyper_emerald_30a_zh.gba`）进入游戏画面。若实在进不去 Retra，就用 **RetroArch** 复现 Minesweeper 扫描/再搜/写入，并在报告里明确 Retra 缺口。
+2. **找到「再次搜索归零/改值不生效」的真因**：
+   - 用面板按 CE 流程对 Minesweeper 实测（首扫剩余雷数/步数 → B 插旗 → 再次搜索），配合 root `/proc/pid/mem` 对照真实地址、`/proc/pid/maps` 区域、以及 `libscan` 源码走查。
+   - 重点验证几个假设：
+     a) 目标模拟器核心把 GBA RAM 放在共享内存 `ASharedMemory_create`/`memfd`/`rw-s`/或 **不可写/executable** 区域，而 `maps.c` 的 scannable 规则或 `scan_session` 扫描循环漏掉/读不到；
+     b) 面板默认 `对齐:4` 加上 GBA 里 16-bit/未对齐值导致漏检（用 i16/对齐1 再试）；
+     c) `Native.writeLong`/`write` 路径在某些区域（比如只读或 COW 页、或 32-bit 截断）写入无效但回读通过；
+     d) 面板 UI 的「再次搜索」值/类型/对齐是否真按预期传给 native（`nativeScanNextInt` 参数/service 状态 bug）。
+   - 找到根因后**修代码**（允许改：`payload/native/**`、`payload/java/src/**`、`payload/android/lib/src/**`、`tools/m0/build.sh`；不要动 `tools/pc-gui/**`、`tools/tests/**`、`CHANGELOG.json`、`patcher/android/app/src/main/assets/**`（重编同步见下））。
+   - 按 AGENTS.md：修过的 bug 必须补**属性测试**（现有测试入口：`core/c/build_host.sh`、`payload/native/test_host.sh`、`payload/java/test.sh` 等；保持全绿）。
+3. **产出发新版**：
+   - `bash tools/m0/build.sh` 重编 `payload.dex`（含修复）；
+   - 同步 `patcher/android/app/src/main/assets/payload/payload.dex`；
+   - 用 `bash tools/m0/run.sh compat/apks/gba/retra-v1.5.2.apk dist/CE2APK-Retra-v1.5.2-patched.apk` 重新打出带修复的 Retra 补丁包（确认 4 ABI lib、动态 Boot、签名、自检 OK）；
+   - 如果也打了 Minesweeper/RetroArch 测试包，放 `out/` 即可。
+4. 不 commit/push。回复：① 根因（含证据：实测步骤/地址/日志）；② 改动文件与测试结果；③ `dist/CE2APK-Retra-v1.5.2-patched.apk` 的 sha256 & 大小；④ Retra 里是否实测跑通（没跑通则说明卡点）。

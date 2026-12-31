@@ -22,6 +22,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 
 import com.ce2apk.Boot;
@@ -203,7 +204,7 @@ public class Overlay {
             @Override
             public void onNextScan(String scanMode, String value, boolean isHex, String valueType, int align) {
                 Log.i(Boot.TAG, "[ui] next_scan mode=" + scanMode
-                        + " type=" + valueType + " align=" + align
+                        + " type=" + valueType + " align=existing next_first_align=" + align
                         + " hex=" + isHex + " val=" + value);
             }
 
@@ -238,7 +239,46 @@ public class Overlay {
             public void onPassthroughRequested(long durationMs) {
                 enterPassthrough(durationMs > 0L ? durationMs : DEFAULT_PASSTHROUGH_MS);
             }
+
+            @Override
+            public void onTextInputFocusRequested(boolean focusable) {
+                setPanelWindowFocusable(focusable);
+            }
         });
+    }
+
+    private void setPanelWindowFocusable(boolean focusable) {
+        if (!focusable && panelWindowHost != null) {
+            try {
+                InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null && panelWindowHost.getWindowToken() != null) {
+                    imm.hideSoftInputFromWindow(panelWindowHost.getWindowToken(), 0);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (windowManager == null || panelWindowHost == null || panelWindowLp == null) {
+            return;
+        }
+        int newFlags = focusable
+                ? (panelWindowLp.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                : (panelWindowLp.flags | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        int newSoftInput = focusable
+                ? (WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN;
+        if (newFlags == panelWindowLp.flags && newSoftInput == panelWindowLp.softInputMode) {
+            return;
+        }
+        panelWindowLp.flags = newFlags;
+        panelWindowLp.softInputMode = newSoftInput;
+        if (attached && panelWindowHost.isAttachedToWindow()) {
+            try {
+                windowManager.updateViewLayout(panelWindowHost, panelWindowLp);
+                Log.i(Boot.TAG, "[overlay] panel_focusable=" + focusable);
+            } catch (Throwable t) {
+                Log.w(Boot.TAG, "[overlay] updateViewLayout focusable=" + focusable + " err=" + t.getMessage());
+            }
+        }
     }
 
     public FloatingBall getFloatingBall() {
@@ -1208,6 +1248,7 @@ public class Overlay {
             return;
         }
         panelVisible = false;
+        setPanelWindowFocusable(false);
         panel.onPanelHidden();
         if (panelWindowHost != null) {
             panelWindowHost.setVisibility(View.GONE);
@@ -1233,6 +1274,7 @@ public class Overlay {
 
     private void detachViewsOnly() {
         cancelPendingNativeUpgrade();
+        setPanelWindowFocusable(false);
         mainHandler.removeCallbacks(passthroughExitRunnable);
         mainHandler.removeCallbacks(delayedBoundsSyncRunnable);
         passthroughMode = false;

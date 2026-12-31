@@ -1,0 +1,29 @@
+【任务（codex 线）：排查并修复「扫描能收敛到候选，但改值游戏里不生效 / 再次搜索归零」问题】
+仓库 /d/my/ce2apk（main，v0.8.3）。先读 AGENTS.md。
+## 背景与现象
+- 主人用手机端 Patcher 打补丁的 **Retra**（com.retra.emulator）+ 口袋妖怪 GBA ROM：`i32 精确` 首扫金币 3000 有命中；花掉 100 后输入 2900 点「再次搜索」→ **命中 0**（i8/i16/i32 都试了）。主人是老手，操作流程没问题。
+- 我在模拟器（emulator-5554，x86_64，Android 11，已 adb root）上用 **RetroArch**（com.retroarch，patched 全量动态 Boot，已加载 mgba 核）跑了一款开源 GBA 打砖块 `compat/apks/gba/Breakout.gba`（源码：abd 开源 github lindazhanghf/Breakout-GBA-game，main.c 里 `int score = 0;` 全局变量，score++ 得 1 分）：
+  - 游戏结束画面 `final Score is: 8` → 面板 `i32/精确/对齐:4` 首扫 8 → 命中 27924。
+  - 重开一局结束 `final Score is: 11` → 再次搜索 11 → 命中 **2** 个地址：
+    - `0x7B95397448E0` → 在 `/proc/<pid>/maps` 的 `[anon:stack_and_tls:19578] rw-p`（线程栈！）
+    - `0x7B957D48A01C` → 在 `7b957d44a000-7b957d492000 rw-p`（288KB 匿名区，很像 mgba 的 EWRAM 256KB+8KB 缓冲）
+  - 把候选改成 9999/16 都提示「写入成功」，候选行回读值也变了；但**游戏画面分数没变**（可能是编辑时不在游戏中、或改的是错副本、或写入没进真正 EWRAM、或 EWRAM 不在扫描集合里只匹配到了栈上临时副本）。
+  - 注意：`com.retroarch` 补丁版在 WINDOW_MANAGER_APP 模式挂面板；emulator-5554 现在跑着它（pid 可用 `adb shell pidof com.retroarch`）。`/sdcard/Download/Breakout.gba` 已存在；RetroArch 加载路径：Main Menu 点 Load Content → `/storage/emulated/0` → Download → Breakout.gba；游戏里屏幕下方虚拟键：START = (644,1799)，面板悬浮球 = (1020,895)。Panel 设置页「无操作自动收球」已关（保存在 SharedPreferences）。
+  - 关键日志：`adb logcat -d -s CE2APK:*`。
+
+## 你的任务：找根因（能修就修 + 属性测试）
+1. **确认真实的 score 变量在哪**（用 root 直接读 `/proc/<retroarch-pid>/mem` 做对照实验）：
+   - 在游戏结束态（分数固定，例如画面显示 11）用 python 读目标进程各 rw 区，找 `int==11` 的地址；再开新局打一会儿（分数变成另一值，如 3/7）再读，看哪些地址跟着变；重点看 288KB 的匿名区（EWRAM 应为 0x40000=256KB；GBA 内存布局 EWRAM 0x02000000 256KB、IWRAM 0x03000000 32KB）。
+   - 对照面板扫出的候选地址（面板扫到的是 0x7B95397... 线程栈 + 0x7B957D48A01C），判断：
+     a) 面板扫描是否根本没覆盖真实 EWRAM 区（maps 过滤？区域被标 executable？/ 区内有 unreadable 页被跳过？）；
+     b) 还是覆盖了但真实 score 值宽度/对齐不同（例如按 u16 存）导致 i32/align4 没匹配上，只有栈上临时副本匹配；
+     c) 还是写入了却写错地方/被模拟器下帧覆盖（`process_vm_writev` 写的是 COW 页？）／写完游戏不重绘；
+     d) 或 RetroArch 的 rewind/run-ahead 等复制缓冲导致改了副本。
+   - 用 root `/proc/pid/mem` 对照：直接往真实 EWRAM 的 score 偏移写 9999，看游戏画面分数是否立刻/下一帧变 9999（若直接写有效而面板写无效 → 写路径 bug；若直接写也无效 → 找的是副本）。
+2. **同时查 Retra 侧**（如可）：`com.retra.emulator` 包（原版 APK 在 `compat/apks/gba/retra-v1.5.2.apk`，lib/arm64-v8a|armeabi-v7a|x86|x86_64/libemulator.so）。分析它的核心内存分配方式（strings/nm?）或反编译/dexdump 看是否把模拟器跑在别的进程/线程/共享内存；抓 `/proc/<pid>/maps`（现在 AVD 里 retra 库是空的没有 ROM，无法加载；可仅静态分析 + 报告需真机验证项）。
+3. **修复**（允许改：`payload/native/**`、`payload/java/src/**`、`payload/android/lib/src/main/java/com/ce2apk/ui/**`、`payload/android/lib/src/main/java/com/ce2apk/core/**`（同步拷贝），必要时 `tools/m0/build.sh`；**不要**改 `tools/pc-gui/**`、`patcher/**`、`tools/tests/**`、CHANGELOG.json；不 commit/push）：
+   - 若根因在扫描过滤（例如应扫 rwx / 需支持非页对齐/非 4 对齐候选、或栈区不该算进候选/或漏扫），修好并补属性测试（按规则：修过的 bug 要补属性测试，放现有测试入口：`core/c` / `payload/java/test` / `payload/native/test_host` 等）。
+   - 若根因在面板类型/对齐交互（比如对齐默认 4 导致小宽度 GBA 值漏），也要说明并在文档/默认值或提示上修。
+   - 若根因是“写成功但游戏不重绘/候选是副本”，给出用户可操作的正确流程与在面板上的防呆（例如按值的地址落在栈区时提示「这是栈上的临时副本」等，可实现则做）。
+4. 若修复改了 native：用 `tools/m0/build.sh` 重编 `payload.dex` 并同步 `patcher/android/app/src/main/assets/payload/payload.dex`? **先别动 patcher assets**（那是 Android 端发版物），只保证源码 + 测试通过，并在报告说明哪些产物需要重编（主控统一处理）。
+5. 回复：① 根因结论（带 `/proc/pid/mem` 对照证据）；② 改动文件；③ 自测/复现输出（如能在 Breakout 上复现并改分成功，贴截图路径/数值）；④ 待主控处理事项（重编 payload / 发版等）。

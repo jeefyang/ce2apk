@@ -16,6 +16,7 @@
 | `07-本机环境.md` | 本机 SDK / NDK / Gradle / 模拟器（AVD `ce2apk`）环境与一键脚本 |
 | `08-当前状态.md` | 2026-12-30 收尾快照：里程碑状态 / 未做清单 / 代码地图 / 测试总账 |
 | `09-模拟测试报告.md` | 模拟器全流程模拟测试：13 步 + 13 张截图 + logcat 证据 |
+| `10-真机排查与CE功能对标.md` | Retra +《漆黑的魅影》真机 XOR 排查实证、CE2APK 原理验证与对标 Cheat Engine 实用功能清单 |
 | `../CHANGELOG.json` | 版本记录（单一数据源）：当前版本号 / versionCode / 每个版本的日期与更新描述 |
 | `review/orca-duel/dev-round2-2026-12-29.md` | Orca 三方派发：M0b native / core→C / payload Android 工程 |
 | `review/orca-duel/dev-round3-m1-2026-12-29.md` | Orca 三方派发：M1 扫描会话 / 搜索页 UI / ValueFormat |

@@ -43,6 +43,10 @@ if ! "$JAVAC" -encoding UTF-8 -Xlint:all -d "$OUT" \
         "$SRC/com/ce2apk/core/CwCheat.java" \
         "$SRC/com/ce2apk/core/StructLayout.java" \
         "$SRC/com/ce2apk/core/ChangelogData.java" \
+        "$SRC/com/ce2apk/core/RegionHelper.java" \
+        "$SRC/com/ce2apk/core/GroupPattern.java" \
+        "$SRC/com/ce2apk/core/CheatTable.java" \
+        "$SRC/com/ce2apk/core/GbaCheat.java" \
         "$TEST/ValueFormatTest.java" \
         "$TEST/HexCodecTest.java" \
         "$TEST/ProbeResultTest.java" \
@@ -52,7 +56,10 @@ if ! "$JAVAC" -encoding UTF-8 -Xlint:all -d "$OUT" \
         "$TEST/CwCheatTest.java" \
         "$TEST/StructLayoutTest.java" \
         "$TEST/RegressionPropertiesTest.java" \
-        "$TEST/ChangelogDataTest.java"; then
+        "$TEST/ChangelogDataTest.java" \
+        "$TEST/RegionHelperTest.java" \
+        "$TEST/GroupAndTableTest.java" \
+        "$TEST/GbaCheatTest.java"; then
     echo "编译失败" >&2
     rm -rf "$OUT"
     exit 2
@@ -89,11 +96,20 @@ rc_cd=$?
 "$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.RegressionPropertiesTest
 rc_prop=$?
 
+"$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.RegionHelperTest
+rc_rh=$?
+
+"$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.GroupAndTableTest
+rc_gt=$?
+
+"$JAVA" -Dfile.encoding=UTF-8 -cp "$OUT" com.ce2apk.core.GbaCheatTest
+rc_gc=$?
+
 rm -rf "$OUT"
 
 if [ "$rc_vf" -ne 0 ] || [ "$rc_hc" -ne 0 ] || [ "$rc_pr" -ne 0 ] || [ "$rc_bp" -ne 0 ] || [ "$rc_si" -ne 0 ] \
-        || [ "$rc_rs" -ne 0 ] || [ "$rc_cc" -ne 0 ] || [ "$rc_sl" -ne 0 ] || [ "$rc_cd" -ne 0 ] || [ "$rc_prop" -ne 0 ]; then
-    echo "有测试失败（ValueFormat rc=$rc_vf, HexCodec rc=$rc_hc, ProbeResult rc=$rc_pr, BytesPattern rc=$rc_bp, StepInfer rc=$rc_si, RuleSet rc=$rc_rs, CwCheat rc=$rc_cc, StructLayout rc=$rc_sl, ChangelogData rc=$rc_cd, RegressionProperties rc=$rc_prop）" >&2
+        || [ "$rc_rs" -ne 0 ] || [ "$rc_cc" -ne 0 ] || [ "$rc_sl" -ne 0 ] || [ "$rc_cd" -ne 0 ] || [ "$rc_prop" -ne 0 ] || [ "$rc_rh" -ne 0 ] || [ "$rc_gt" -ne 0 ] || [ "$rc_gc" -ne 0 ]; then
+    echo "有测试失败（ValueFormat rc=$rc_vf, HexCodec rc=$rc_hc, ProbeResult rc=$rc_pr, BytesPattern rc=$rc_bp, StepInfer rc=$rc_si, RuleSet rc=$rc_rs, CwCheat rc=$rc_cc, StructLayout rc=$rc_sl, ChangelogData rc=$rc_cd, RegressionProperties rc=$rc_prop, RegionHelper rc=$rc_rh, GroupAndTable rc=$rc_gt, GbaCheat rc=$rc_gc）" >&2
     exit 1
 fi
 exit 0

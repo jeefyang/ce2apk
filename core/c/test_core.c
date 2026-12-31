@@ -580,6 +580,61 @@ int main(void) {
 #endif
 #endif
 
+    /* --- XOR 加密扫描引擎直接自测 --- */
+    {
+        Ce2Mem *mx = ce2_mem_alloc(0xC000, 64);
+        if (!mx) { printf("OOM\n"); return 2; }
+        const uint32_t K = 0x5A5A1234u;
+        ce2_mem_write_raw(mx, 0x10, 4, (uint32_t)100 ^ K);
+        ce2_mem_write_raw(mx, 0x20, 4, (uint32_t)100 ^ K); /* 静态副本 */
+        Ce2Engine ex;
+        ce2_engine_init(&ex, CE2_TYPE_I32, 4);
+        check("ce2_type_mask 返回各类型精确位宽掩码",
+              ce2_type_mask(CE2_TYPE_I8) == 0xFFULL &&
+              ce2_type_mask(CE2_TYPE_I16) == 0xFFFFULL &&
+              ce2_type_mask(CE2_TYPE_I32) == 0xFFFFFFFFULL &&
+              ce2_type_mask(CE2_TYPE_I64) == UINT64_MAX, "");
+        int64_t x0 = ce2_engine_first_long(&ex, mx, CE2_XOR_EXACT, 100, 0);
+        ce2_mem_write_raw(mx, 0x10, 4, (uint32_t)85 ^ K);
+        int64_t x1 = ce2_engine_next_xor(&ex, mx, (uint64_t)(100 ^ 85));
+        uint64_t rec_k = (ce2_engine_raw_at(&ex, 0) ^ 85ULL) & ce2_type_mask(CE2_TYPE_I32);
+        check("XOR 引擎收敛到真实密文地址并准确反推密钥",
+              x0 == 16 && x1 == 1 && ce2_engine_addr_at(&ex, 0) == 0x10 && rec_k == K, "");
+        check("ce2_engine_next/next_long 拒绝 CE2_XOR_EXACT 并保留候选",
+              ce2_engine_next(&ex, mx, CE2_XOR_EXACT, 85.0) == -1 &&
+              ce2_engine_next_long(&ex, mx, CE2_XOR_EXACT, 85) == -1 &&
+              ce2_engine_count(&ex) == 1, "");
+        ce2_engine_dispose(&ex);
+
+        Ce2Engine ex8;
+        ce2_engine_init(&ex8, CE2_TYPE_I8, 1);
+        check("XOR 首次扫描拒绝越界明文（i8: 128/-129）",
+              ce2_engine_first_long(&ex8, mx, CE2_XOR_EXACT, 128, 0) == -1 &&
+              ce2_engine_first_long(&ex8, mx, CE2_XOR_EXACT, -129, 0) == -1, "");
+        ce2_engine_dispose(&ex8);
+
+        Ce2Engine exf;
+        ce2_engine_init(&exf, CE2_TYPE_F32, 4);
+        check("XOR 引擎拒绝浮点类型",
+              ce2_engine_first(&exf, mx, CE2_XOR_EXACT, 100.0, 0) == -1 &&
+              ce2_engine_next_xor(&exf, mx, 1) == -1, "");
+        ce2_engine_dispose(&exf);
+
+        /* next_between：浮点近似与整数区间 */
+        ce2_engine_write(mx, 0x00, CE2_TYPE_F32, 12.28);
+        ce2_engine_write(mx, 0x04, CE2_TYPE_F32, 12.90);
+        Ce2Engine enb;
+        ce2_engine_init(&enb, CE2_TYPE_F32, 4);
+        ce2_engine_first(&enb, mx, CE2_UNKNOWN, 0, 0);
+        check("ce2_engine_next_between 拒绝 NaN 并精确筛选 f32 [12.25, 12.35]",
+              ce2_engine_next_between(&enb, mx, NAN, 13.0) == -1 &&
+              ce2_engine_next_between(&enb, mx, 12.25, 12.35) == 1 &&
+              ce2_engine_addr_at(&enb, 0) == 0x00, "");
+        ce2_engine_dispose(&enb);
+
+        ce2_mem_free(mx);
+    }
+
     ce2_engine_dispose(&e);
     ce2_engine_dispose(&e2);
     ce2_engine_dispose(&e3);

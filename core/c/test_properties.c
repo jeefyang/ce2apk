@@ -139,9 +139,98 @@ static void differences(void) {
     ce2_engine_dispose(&e);
 }
 
+// v0.8.5: XOR encrypted value scan + key recovery + re-encode round-trip properties.
+static uint64_t draw64(void) {
+    uint64_t a = (uint64_t)draw();
+    uint64_t b = (uint64_t)draw();
+    uint64_t c = (uint64_t)draw();
+    return (a << 40) ^ (b << 20) ^ c;
+}
+
+static void xor_scan_properties(void) {
+    int widths[] = {1, 2, 4, 8};
+    for (int t = CE2_TYPE_I8; t <= CE2_TYPE_I64; t++) {
+        int w = widths[t];
+        uint64_t mask = ce2_type_mask(t);
+        for (int iter = 0; iter < 60; iter++) {
+            uint64_t key = draw64();
+            int64_t v1 = ce2_type_signed(draw64(), t);
+            int64_t v2 = ce2_type_signed(draw64(), t);
+            int64_t v3 = ce2_type_signed(draw64(), t);
+            if (((uint64_t)(v1 ^ v2) & mask) == 0) v2 = ce2_type_signed((uint64_t)v1 ^ 1ULL, t);
+            if (((uint64_t)(v2 ^ v3) & mask) == 0) v3 = ce2_type_signed((uint64_t)v2 ^ 2ULL, t);
+
+            // Layout: slot 0 = real encrypted value; slot 1 = static copy (unchanged);
+            // slot 2 = wrong-delta decoy (changes by different XOR delta); slot 3..15 = noise.
+            enum { SLOTS = 16 };
+            uint8_t data[SLOTS * 8];
+            Ce2Mem m;
+            ce2_mem_view(&m, 0x200000000ULL, data, SLOTS * w);
+            for (int i = 0; i < SLOTS; i++)
+                ce2_mem_write_raw(&m, i * w, w, draw64() & mask);
+
+            uint64_t enc1 = ((uint64_t)v1 ^ key) & mask;
+            ce2_mem_write_raw(&m, 0 * w, w, enc1);
+            ce2_mem_write_raw(&m, 1 * w, w, enc1);
+            ce2_mem_write_raw(&m, 2 * w, w, enc1);
+
+            Ce2Engine e;
+            ce2_engine_init(&e, t, w);
+            e.chunk = 1 + draw() % 23;
+            assert(ce2_engine_first_long(&e, &m, CE2_XOR_EXACT, v1, 0) == SLOTS);
+
+            // Step 1: v1 -> v2
+            uint64_t enc2 = ((uint64_t)v2 ^ key) & mask;
+            uint64_t wrong2 = enc2 ^ 1ULL; // different delta
+            ce2_mem_write_raw(&m, 0 * w, w, enc2);
+            // slot 1 unchanged
+            ce2_mem_write_raw(&m, 2 * w, w, wrong2 & mask);
+
+            uint64_t delta12 = ((uint64_t)v2 ^ (uint64_t)v1) & mask;
+            int64_t n1 = ce2_engine_next_xor(&e, &m, delta12);
+            assert(n1 >= 1);
+            int found0 = 0, found1 = 0, found2 = 0;
+            uint64_t raw0 = 0;
+            for (size_t i = 0; i < (size_t)n1; i++) {
+                int64_t off = ce2_engine_addr_at(&e, i);
+                if (off == 0 * w) { found0 = 1; raw0 = ce2_engine_raw_at(&e, i); }
+                if (off == 1 * w) found1 = 1;
+                if (off == 2 * w) found2 = 1;
+            }
+            assert(found0 && !found1 && !found2);
+            uint64_t rec_key1 = (raw0 ^ (uint64_t)v2) & mask;
+            assert(rec_key1 == (key & mask));
+
+            // Step 2: v2 -> v3
+            uint64_t enc3 = ((uint64_t)v3 ^ key) & mask;
+            ce2_mem_write_raw(&m, 0 * w, w, enc3);
+            uint64_t delta23 = ((uint64_t)v3 ^ (uint64_t)v2) & mask;
+            int64_t n2 = ce2_engine_next_xor(&e, &m, delta23);
+            assert(n2 == 1 && ce2_engine_addr_at(&e, 0) == 0);
+            uint64_t raw3 = ce2_engine_raw_at(&e, 0);
+            uint64_t rec_key = (raw3 ^ (uint64_t)v3) & mask;
+            assert(rec_key == (key & mask));
+
+            // Re-encode a random new plaintext using recovered key and verify exact decode.
+            int64_t new_plain = ce2_type_signed(draw64(), t);
+            uint64_t reencoded = ((uint64_t)new_plain ^ rec_key) & mask;
+            int64_t reencoded_signed = ce2_type_signed(reencoded, t);
+            assert(ce2_engine_write_long(&m, 0, t, reencoded_signed));
+            uint64_t read_back = ce2_mem_read_raw(&m, 0, w);
+            assert(ce2_type_signed((read_back ^ key) & mask, t) == new_plain);
+
+            // Undo restores v2 raw state.
+            ce2_engine_undo(&e);
+            assert(ce2_engine_count(&e) == (size_t)n1);
+            ce2_engine_dispose(&e);
+        }
+    }
+}
+
 void test_properties(void) {
     history();
     differences();
+    xor_scan_properties();
     int widths[] = {1,2,4,8,4,8};
     for (int t=0; t<6; t++) {
         int w = widths[t];
@@ -168,5 +257,5 @@ void test_properties(void) {
             assert(ce2_engine_write(&m,off,t,x) == ok && !memcmp(buf,expected,10));
         }
     }
-    puts("core-c properties seed=0xce2: 540 sequences + boundaries PASS");
+    puts("core-c properties seed=0xce2: 540 sequences + 240 xor rounds + boundaries PASS");
 }

@@ -157,6 +157,12 @@ int ce2_type_size(int type) {
     }
 }
 
+uint64_t ce2_type_mask(int type) {
+    int bits = ce2_type_size(type) * 8;
+    if (bits >= 64) return UINT64_MAX;
+    return ((uint64_t)1 << bits) - 1;
+}
+
 int ce2_type_is_float(int type) {
     return type == CE2_TYPE_F32 || type == CE2_TYPE_F64;
 }
@@ -445,8 +451,17 @@ static int keep_raw(int type, uint64_t raw, uint64_t prev_raw, int mode, double 
 }
 
 /* ---------- Engine.first ---------- */
+static int integer_type(int type) {
+    return type >= CE2_TYPE_I8 && type <= CE2_TYPE_I64;
+}
+
 static int64_t first_impl(Ce2Engine *e, const Ce2Mem *m, int mode, double v1, double v2, const int64_t *args) {
     if (!e || !m || !m->data) return -1;
+    if (mode == CE2_XOR_EXACT) {
+        if (!integer_type(e->type) || (!args && !integer_argument(v1))) return -1;
+        int64_t pv = args ? args[0] : ce2_jlong(v1);
+        if (pv < ce2_type_min(e->type) || pv > ce2_type_max(e->type)) return -1;
+    }
 
     const int size = e->size;
     const int align = e->align > 0 ? e->align : 1;
@@ -469,7 +484,8 @@ static int64_t first_impl(Ce2Engine *e, const Ce2Mem *m, int mode, double v1, do
         }
         for (; off + size <= window_end; off += align) {
             uint64_t raw = ce2_ld_le(m->data + off, size);
-            if (mode != CE2_UNKNOWN && !match_raw(e->type, raw, mode, v1, v2, args)) continue;
+            if (mode != CE2_UNKNOWN && mode != CE2_XOR_EXACT &&
+                !match_raw(e->type, raw, mode, v1, v2, args)) continue;
             if (!vec_push(&out, off, raw)) {
                 vec_free(&out);
                 return -1;                      /* OOM：引擎状态不变 */
@@ -481,10 +497,6 @@ static int64_t first_impl(Ce2Engine *e, const Ce2Mem *m, int mode, double v1, do
     commit(e, &out);
     e->dense_i32 = e->type == CE2_TYPE_I32 && align == 4 && n == m->len / 4;
     return n;
-}
-
-static int integer_type(int type) {
-    return type >= CE2_TYPE_I8 && type <= CE2_TYPE_I64;
 }
 
 /* Integer SAME needs no new snapshot if all candidates survive. */
@@ -541,7 +553,7 @@ oom:
 
 /* ---------- Engine.next ---------- */
 static int64_t next_impl(Ce2Engine *e, const Ce2Mem *m, int mode, double v1, const int64_t *args) {
-    if (!e || !m) return -1;
+    if (!e || !m || mode == CE2_XOR_EXACT) return -1;
     if (e->n && mode == CE2_SAME && integer_type(e->type)) return next_same(e, m);
     const int delta = mode == CE2_INC_BY || mode == CE2_DEC_BY;
     if (!ce2_type_is_float(e->type)) {
@@ -663,6 +675,88 @@ int64_t ce2_engine_next(Ce2Engine *e, const Ce2Mem *m, int mode, double v) {
 int64_t ce2_engine_next_long(Ce2Engine *e, const Ce2Mem *m, int mode, int64_t v) {
     if (!e || !integer_type(e->type)) return -1;
     return next_impl(e, m, mode, 0, &v);
+}
+
+int64_t ce2_engine_next_xor(Ce2Engine *e, const Ce2Mem *m, uint64_t delta) {
+    if (!e || !m || !m->data || !integer_type(e->type)) return -1;
+
+    const int size = e->size;
+    const uint64_t mask = ce2_type_mask(e->type);
+    const uint64_t want = delta & mask;
+
+    Vec out;
+    memset(&out, 0, sizeof out);
+
+    for (size_t i = 0; i < e->n; i++) {
+        int64_t off = e->offs[i];
+        if (!ce2_mem_in_range(m, off, size)) continue;
+        uint64_t cur_raw = ce2_ld_le(m->data + off, size);
+        if (((cur_raw ^ e->raws[i]) & mask) != want) continue;
+        if (!vec_push(&out, off, cur_raw)) {
+            vec_free(&out);
+            return -1;
+        }
+    }
+
+    int64_t n = (int64_t)out.n;
+    commit(e, &out);
+    return n;
+}
+
+int64_t ce2_engine_next_between(Ce2Engine *e, const Ce2Mem *m, double low, double high) {
+    if (!e || !m || !m->data || isnan(low) || isnan(high)) return -1;
+
+    const int size = e->size;
+    const int is_flt = ce2_type_is_float(e->type);
+    double a = 0.0, b = 0.0;
+    int64_t lo_i = 0, hi_i = 0;
+    int possible = (low <= high);
+
+    if (possible) {
+        if (is_flt) {
+            a = ce2_type_round_for(low, e->type);
+            b = ce2_type_round_for(high, e->type);
+            if (a > b) possible = 0;
+        } else {
+            double cl = ceil(low);
+            double fh = floor(high);
+            if (cl > fh || cl >= 9223372036854775808.0 || fh < -9223372036854775808.0) {
+                possible = 0;
+            } else {
+                lo_i = (cl <= -9223372036854775808.0) ? INT64_MIN : (int64_t)cl;
+                hi_i = (fh >= 9223372036854775808.0) ? INT64_MAX : (int64_t)fh;
+                if (lo_i > hi_i) possible = 0;
+            }
+        }
+    }
+
+    Vec out;
+    memset(&out, 0, sizeof out);
+
+    if (possible) {
+        for (size_t i = 0; i < e->n; i++) {
+            int64_t off = e->offs[i];
+            if (!ce2_mem_in_range(m, off, size)) continue;
+            uint64_t cur_raw = ce2_ld_le(m->data + off, size);
+            int hit;
+            if (is_flt) {
+                double d = ce2_type_as_double(cur_raw, e->type);
+                hit = !isnan(d) && d >= a && d <= b;
+            } else {
+                int64_t s = ce2_type_signed(cur_raw, e->type);
+                hit = s >= lo_i && s <= hi_i;
+            }
+            if (!hit) continue;
+            if (!vec_push(&out, off, cur_raw)) {
+                vec_free(&out);
+                return -1;
+            }
+        }
+    }
+
+    int64_t n = (int64_t)out.n;
+    commit(e, &out);
+    return n;
 }
 
 int ce2_engine_write_long(Ce2Mem *m, int64_t off, int type, int64_t value) {

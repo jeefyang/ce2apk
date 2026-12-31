@@ -8,10 +8,12 @@ public final class ChangelogData {
     private ChangelogData() {}
 
     /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
-    public static final String VERSION = "0.8.3";
+    public static final String VERSION = "0.8.6";
 
     /** 全部版本号，从新到旧。 */
     public static final String[] VERSIONS = {
+            "0.8.6",
+            "0.8.4",
             "0.8.3",
             "0.8.2",
             "0.8.1",
@@ -22,6 +24,8 @@ public final class ChangelogData {
 
     /** 每个版本的发布日期（YYYY-MM-DD）。 */
     public static final String[] DATES = {
+            "2026-12-31",
+            "2026-12-30",
             "2026-12-30",
             "2026-12-30",
             "2026-12-30",
@@ -32,6 +36,8 @@ public final class ChangelogData {
 
     /** 每个版本的标题。 */
     public static final String[] TITLES = {
+            "CE 级全量升级：XOR 加密扫描 / 模拟器双模式锁区 / 防搬家追址 / 组合与联合搜索 / 金手指与大端序",
+            "修复扫描线程自身的误命中",
             "PC 全量打包器：多 ABI / 去 final / 动态全量 Boot",
             "属性测试全覆盖 + 应用图标",
             "统一签名，修复在线更新无法覆盖安装",
@@ -42,6 +48,16 @@ public final class ChangelogData {
 
     /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
     public static final String[][] NOTES = {
+            {
+                    "新增 XOR 加密数值扫描（自动反推密钥、明文读写与冻结）与精简/完全双模式扫描范围选择（一键掌机复古/中型主机/大型主机 + 13 种模拟器 RAM 特征与机种筛选），修复 maps 超 4096 行截断并将 HIT_LIMIT 提至 16M",
+                    "新增地址搬家邻域指纹检测与自动重追（verifyAnchor/relocateByAnchor）、1 级指针扫描与绑定（优先扫描 .so 静态数据段）",
+                    "新增 All 联合类型首扫、组合搜索（Group）、字符串搜索（UTF-8/UTF-16LE/BE）、无符号显示/输入、浮点近似范围匹配、搜索结果批量改/二分试错，以及 CT 地址表按包名持久化与 JSON 导入导出",
+                    "新增冻结模式细分（=/≥/≤ + XOR 回写）、大端序（Big Endian）支持、8 层多层撤销与首/上值对比、Hex 视图实时解码条与帧间变化字节标红高亮、GBA/PSP 金手指直用浮层，以及 Unity IL2CPP 类/字段浏览（F-1002）",
+            },
+            {
+                    "扫描时排除扫描线程自身的栈，避免把输入的搜索值当成游戏数据。",
+                    "提示对齐设置在下次首次扫描时生效，补充零命中后的操作说明。",
+            },
             {
                     "PC 侧 tools/m0 升级为全量打包器：PatchTool 支持多 --so 按 ELF 自动注入 lib/<abi>/libutil.so；payload 新增 x86 的 libscan-x86.so；run.sh 按原包 ABI 自动注入全部匹配载荷",
                     "新增 DexDefinal 清除 final Application 的 ACC_FINAL 并重算 dex 校验和；dynboot.sh 输出全量动态 Boot dex（含 Overlay/UI/Native）",

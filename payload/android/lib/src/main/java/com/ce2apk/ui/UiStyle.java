@@ -42,6 +42,16 @@ final class UiStyle {
     static final int STEP_HINT_CYAN = 0xFF22D3EE;
     static final int STEP_HINT_BG = 0xFF0E3340;
 
+    static final int XOR_CYAN = 0xFF22D3EE;
+    static final int XOR_BG = 0xFF0E3340;
+    static final int XOR_PRESSED = 0xFF154A5C;
+
+    static final int SCOPE_EMERALD = 0xFF34D399;
+    static final int SCOPE_BG = 0xFF0F352B;
+    static final int SCOPE_PRESSED = 0xFF174F40;
+
+    static final int INSPECTOR_BG = 0xFF111824;
+
     static final int SUCCESS = 0xFF10B981;
     static final int SUCCESS_BG = 0xFF0F3D2E;
     static final int SUCCESS_PRESSED = 0xFF165B44;

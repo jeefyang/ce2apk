@@ -47,14 +47,13 @@ JNIEXPORT jobjectArray JNICALL Java_com_ce2apk_core_Native_scannableMaps(JNIEnv 
     /* 每次调用各自分配，不往共享 static 上写（并发 JNI 调用无数据竞争）。 */
     ce2apk_region *regs = malloc(CE2APK_MAX_REGIONS * sizeof *regs);
     if (!regs) return NULL;
-    int n = ce2apk_read_maps(regs, CE2APK_MAX_REGIONS);
+    int n = ce2apk_read_scannable_maps(regs, CE2APK_MAX_REGIONS);
     if (n < 0) {
         free(regs);
         return NULL;
     }
 
-    int cnt = 0;
-    for (int i = 0; i < n; i++) if (regs[i].scannable) cnt++;
+    int cnt = n;
 
     jclass strCls = (*env)->FindClass(env, "java/lang/String");
     if (!strCls || (*env)->ExceptionCheck(env)) {
@@ -78,10 +77,10 @@ JNIEXPORT jobjectArray JNICALL Java_com_ce2apk_core_Native_scannableMaps(JNIEnv 
     for (int i = 0; i < n && k < cnt; i++) {
         if (!regs[i].scannable) continue;
         escape_name(regs[i].name, escaped, sizeof escaped);
-        snprintf(buf, sizeof(buf), "%llx-%llx %s%s%s %s",
+        snprintf(buf, sizeof(buf), "%llx-%llx %s%s%s%s %s",
                  (unsigned long long) regs[i].start, (unsigned long long) regs[i].end,
                  regs[i].readable ? "r" : "-", regs[i].writable ? "w" : "-",
-                 regs[i].executable ? "x" : "-", escaped);
+                 regs[i].executable ? "x" : "-", regs[i].shared ? "s" : "p", escaped);
         jstring s = (*env)->NewStringUTF(env, buf);
         if (!s || (*env)->ExceptionCheck(env)) {
             if (s) (*env)->DeleteLocalRef(env, s);

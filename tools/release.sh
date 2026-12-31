@@ -196,6 +196,7 @@ else
     echo "== [3/5] 构建注入载荷 payload.dex 与测试小游戏 APK"
     bash "$ROOT/tools/m0/build.sh" | tail -3
     cp "$ROOT/tools/m0/build/payload.dex" "$ROOT/patcher/android/app/src/main/assets/payload/payload.dex"
+    cp "$ROOT"/payload/native/out/libscan-*.so "$ROOT/patcher/android/app/src/main/assets/payload/"
     mkdir -p "$ROOT/out"
     bash "$ROOT/tools/m0/run.sh" "$ROOT/tools/m0/fixtures/game.apk" "$ROOT/$GAME_OUT" \
         "$ROOT/payload/native/out/libscan-arm64-v8a.so" | tail -3
