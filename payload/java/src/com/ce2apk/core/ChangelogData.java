@@ -8,10 +8,11 @@ public final class ChangelogData {
     private ChangelogData() {}
 
     /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
-    public static final String VERSION = "0.8.7";
+    public static final String VERSION = "0.8.8";
 
     /** 全部版本号，从新到旧。 */
     public static final String[] VERSIONS = {
+            "0.8.8",
             "0.8.7",
             "0.8.6",
             "0.8.4",
@@ -27,6 +28,7 @@ public final class ChangelogData {
     public static final String[] DATES = {
             "2026-12-31",
             "2026-12-31",
+            "2026-12-31",
             "2026-12-30",
             "2026-12-30",
             "2026-12-30",
@@ -38,6 +40,7 @@ public final class ChangelogData {
 
     /** 每个版本的标题。 */
     public static final String[] TITLES = {
+            "在线更新前置与版本记录内部滚动优化",
             "手机端免编译器完整打包 + 越界写入四模式开关 + PC 桌面版发版同步",
             "CE 级全量升级：XOR 加密扫描 / 模拟器双模式锁区 / 防搬家追址 / 组合与联合搜索 / 金手指与大端序",
             "修复扫描线程自身的误命中",
@@ -51,6 +54,10 @@ public final class ChangelogData {
 
     /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
     public static final String[][] NOTES = {
+            {
+                    "Patcher App 将「在线更新」提前到第 5 张卡片，「版本记录」置底作为第 6 张卡片，查找更新按钮不再需要拉过长日志",
+                    "版本记录区域新增 260dp 限高独立滚动容器与常驻滚动条，处理嵌套滑动手势不与整页冲突",
+            },
             {
                     "手机端 Patcher 原生支持完整打补丁：纯 Java 进程内 apksig v1/v2/v3 签名（兼容旧版 Android PKCS12 密钥）、免 javac/d8 微型 DynBoot DEX 合成、跨多 DEX 祖先链类级与方法级 final 清除、4 ABI 全量注入与 minSdk≥21 放宽",
                     "注入端设置页新增「越界写入模式」四态开关（严格拦截 / 钳制上限 / 低位截断 / 金山自由扩宽），覆盖单条修改、地址表、批量修改、冻结与步进器，XOR 自动安全回退",

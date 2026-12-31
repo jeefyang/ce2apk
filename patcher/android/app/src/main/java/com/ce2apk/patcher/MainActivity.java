@@ -17,7 +17,9 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.DisplayCutout;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
@@ -121,12 +123,7 @@ public class MainActivity extends Activity {
     private TextView tvStageFuncDesc;
     private TextView tvConsoleLog;
 
-    // Card 5: version history (CHANGELOG.json)
-    private TextView tvVersionBadge;
-    private TextView tvVersionSummary;
-    private LinearLayout versionListBox;
-
-    // Card 6: online update (GitHub Releases)
+    // Card 5: online update (GitHub Releases)
     private TextView tvUpdateBadge;
     private TextView tvUpdateStatus;
     private TextView tvUpdateNotes;
@@ -136,6 +133,11 @@ public class MainActivity extends Activity {
     private volatile boolean updateBusy = false;
     private volatile UpdateChecker.ReleaseInfo pendingUpdate;
     private volatile File downloadedUpdateApk;
+
+    // Card 6: version history (CHANGELOG.json)
+    private TextView tvVersionBadge;
+    private TextView tvVersionSummary;
+    private LinearLayout versionListBox;
 
     private final Shizuku.OnBinderReceivedListener binderReceivedListener =
             () -> runUiSafe(this::refreshShizukuStatus);
@@ -239,8 +241,8 @@ public class MainActivity extends Activity {
         content.addView(buildInspectCard());
         content.addView(buildPatchCard());
         content.addView(buildShizukuAndSelfCheckCard());
-        content.addView(buildVersionCard());
         content.addView(buildUpdateCard());
+        content.addView(buildVersionCard());
 
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
@@ -682,7 +684,7 @@ public class MainActivity extends Activity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(
-                PatcherUiTheme.makeSectionTitle(this, "5. 版本记录（更新日志）"),
+                PatcherUiTheme.makeSectionTitle(this, "6. 版本记录（更新日志）"),
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         );
         tvVersionBadge = PatcherUiTheme.makeBadge(
@@ -699,14 +701,52 @@ public class MainActivity extends Activity {
         tvVersionSummary.setPadding(0, PatcherUiTheme.dpInt(this, 6), 0, 0);
         card.addView(tvVersionSummary);
 
+        final int maxListHeightPx = PatcherUiTheme.dpInt(this, 260);
+        ScrollView versionScroll = new ScrollView(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int mode = MeasureSpec.getMode(heightMeasureSpec);
+                int size = MeasureSpec.getSize(heightMeasureSpec);
+                int clampedSpec = (mode == MeasureSpec.UNSPECIFIED)
+                        ? MeasureSpec.makeMeasureSpec(maxListHeightPx, MeasureSpec.AT_MOST)
+                        : MeasureSpec.makeMeasureSpec(Math.min(size, maxListHeightPx), MeasureSpec.AT_MOST);
+                super.onMeasure(widthMeasureSpec, clampedSpec);
+            }
+
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                ViewParent parent = getParent();
+                if (parent != null) {
+                    int action = ev.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                        boolean canScroll = canScrollVertically(-1) || canScrollVertically(1);
+                        parent.requestDisallowInterceptTouchEvent(canScroll);
+                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        parent.requestDisallowInterceptTouchEvent(false);
+                    }
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
+        versionScroll.setVerticalScrollBarEnabled(true);
+        versionScroll.setScrollbarFadingEnabled(false);
+        versionScroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        versionScroll.setNestedScrollingEnabled(true);
+
         versionListBox = new LinearLayout(this);
         versionListBox.setOrientation(LinearLayout.VERTICAL);
+        versionListBox.setPadding(0, 0, PatcherUiTheme.dpInt(this, 6), 0);
+        versionScroll.addView(versionListBox, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT
+        ));
+
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
         listLp.topMargin = PatcherUiTheme.dpInt(this, 8);
-        card.addView(versionListBox, listLp);
+        card.addView(versionScroll, listLp);
 
         return card;
     }
@@ -749,7 +789,7 @@ public class MainActivity extends Activity {
         final String installed = currentVersionName();
         PatcherUiTheme.styleBadge(this, tvVersionBadge, "v" + installed,
                 PatcherUiTheme.ACCENT, PatcherUiTheme.ACCENT_BG, PatcherUiTheme.ACCENT);
-        String summary = "共 " + snap.releases.size() + " 个版本 · 按版本号从新到旧排列";
+        String summary = "共 " + snap.releases.size() + " 个版本 · 按版本号从新到旧排列 · 支持内部上下滚动";
         if (!snap.version.equals(installed)) {
             summary = summary + "\nCHANGELOG 最新版为 v" + snap.version + "，当前安装为 v" + installed;
         }
@@ -840,7 +880,7 @@ public class MainActivity extends Activity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(
-                PatcherUiTheme.makeSectionTitle(this, "6. 在线更新（GitHub Releases）"),
+                PatcherUiTheme.makeSectionTitle(this, "5. 在线更新（GitHub Releases）"),
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         );
         tvUpdateBadge = PatcherUiTheme.makeBadge(
