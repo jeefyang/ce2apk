@@ -59,7 +59,7 @@ import rikka.shizuku.Shizuku;
  * Flow:
  *  1) SAF picker -> copy APK into cacheDir
  *  2) Patcher.inspect(inFile) -> show package/appName/minSdk/abis/injectable + red error advice
- *  3) Patcher.patch(inFile, outFile, payloadDex, payloadSo, progress) -> progress + result
+ *  3) Patcher.patch(inFile, outFile, payloadDex, payloadSos, keystoreFile, progress) -> progress + result
  *  4) Shizuku (F-115/F-116) install/launch/logcat + 4-stage self-check (F-801..F-804)
  */
 public class MainActivity extends Activity {
@@ -1276,8 +1276,10 @@ public class MainActivity extends Activity {
                     resolvedPayload = payload;
                     Patcher.Inspect res = base;
                     String extraReason = null;
-                    if (base != null && payload.ready && payload.soFile != null) {
-                        Patcher.Inspect withSo = Patcher.inspect(target, payload.soFile);
+                    // 多 ABI 体检：把解出的全部 libscan-*.so 交给 core，让 libutil.so 的 ABI 覆盖校验说话
+                    if (base != null && payload.ready && payload.soFiles != null && !payload.soFiles.isEmpty()) {
+                        appendConsole("[体检] 载荷 ABI=" + payload.abiCount() + " 个，执行多 ABI 体检");
+                        Patcher.Inspect withSo = Patcher.inspect(target, payload.soFiles);
                         if (base.injectable) {
                             res = withSo;
                         } else if (withSo != null && !withSo.injectable && withSo.code != null && !withSo.code.equals(base.code)) {
@@ -1438,6 +1440,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * android:name="android.app.Application" 就是系统默认 Application，不等于“自定义 Application”：
+     * 这种情况打包时用静态 Boot，不合成 DynBoot，UI 也不得误标。
+     */
+    private static boolean isSystemApplication(String appName) {
+        return "android.app.Application".equals(appName);
+    }
+
     private void renderInspectResult(Patcher.Inspect res, String extraReason) {
         if (res == null) {
             showInspectError(PatcherErrors.ERR_IO, "Patcher.inspect 返回 null", "检查 core 实现");
@@ -1446,10 +1456,15 @@ public class MainActivity extends Activity {
         tvPkgVal.setText(TextUtils.isEmpty(res.packageName) ? "未知" : res.packageName);
         if (TextUtils.isEmpty(res.appName)) {
             tvAppVal.setText("默认（无 android:name）");
+        } else if (isSystemApplication(res.appName)) {
+            tvAppVal.setText("默认（android:name=\"android.app.Application\"，用静态 Boot）");
         } else {
-            PayloadAssets.ResolvedPayload curPayload = resolvedPayload;
-            boolean staticAssetsOnly = res.injectable && curPayload != null && "assets".equals(curPayload.source);
-            tvAppVal.setText(staticAssetsOnly ? (res.appName + "（自定义，需动态 payload.dex）") : res.appName);
+            // 自定义 Application 不再需要特定的动态 payload.dex：打包时会自动合成 com.ce2apk.DynBoot，
+            // 遇 final 类还会同步去掉 dex 里的 ACC_FINAL 标志位。
+            String note = res.finalApplication
+                    ? "（final，打包时自动去 final + 合成 DynBoot）"
+                    : "（打包时自动合成 DynBoot）";
+            tvAppVal.setText(res.appName + note);
         }
         tvMinSdkVal.setText(res.minSdk > 0 ? String.valueOf(res.minSdk) : "未知");
         if (res.abis == null || res.abis.length == 0) {
@@ -1462,8 +1477,15 @@ public class MainActivity extends Activity {
             PatcherUiTheme.styleBadge(this, tvInspectBadge, "可注入", PatcherUiTheme.SUCCESS, PatcherUiTheme.SUCCESS_BG, PatcherUiTheme.SUCCESS);
             boxInspectError.setVisibility(View.GONE);
             appendConsole("[体检] 可注入 pkg=" + res.packageName + " minSdk=" + res.minSdk);
-            if (!TextUtils.isEmpty(res.appName)) {
-                appendConsole("[体检] 提示：自定义 Application(" + res.appName + ") 需使用对应动态 payload.dex");
+            if (!TextUtils.isEmpty(res.appName) && !isSystemApplication(res.appName)) {
+                appendConsole("[体检] 自定义 Application(" + res.appName + ")"
+                        + (res.finalApplication ? " 为 final 类，打包时自动去 final" : "")
+                        + "；打包时自动合成 com.ce2apk.DynBoot 并改写 android:name");
+            }
+            PayloadAssets.ResolvedPayload curPayload = resolvedPayload;
+            if (curPayload != null && curPayload.ready) {
+                appendConsole("[体检] 载荷：" + curPayload.abiCount() + " ABI so + "
+                        + (curPayload.hasKeystore() ? "签名密钥" : "缺签名密钥"));
             }
         } else {
             String msg = !TextUtils.isEmpty(res.message) ? res.message : ErrorBridge.safeMessage(res.code);
@@ -1481,6 +1503,12 @@ public class MainActivity extends Activity {
         boxInspectError.setVisibility(View.VISIBLE);
         tvInspectErrorMsg.setText("[" + (code == null ? "ERR" : code) + "] " + message);
         tvInspectErrorAdvice.setText("建议：" + advice);
+    }
+
+    /** 外部载荷覆盖目录（/sdcard/Android/data/&lt;pkg&gt;/files/payload/），用于失败提示。 */
+    private String describeOverrideDir() {
+        File ext = getExternalFilesDir("payload");
+        return (ext != null ? ext : new File(getFilesDir(), "payload")).getAbsolutePath();
     }
 
     private void runPatch() {
@@ -1513,6 +1541,20 @@ public class MainActivity extends Activity {
                             ErrorBridge.safeAdvice(PatcherErrors.ERR_NO_PAYLOAD)));
                     return;
                 }
+                if (payload.soFiles == null || payload.soFiles.isEmpty()) {
+                    runUiSafe(() -> showPatchFailure(PatcherErrors.ERR_NO_PAYLOAD,
+                            "载荷里没有任何 libscan-*.so（需要至少一个可用的 ABI 原生库）",
+                            ErrorBridge.safeAdvice(PatcherErrors.ERR_NO_PAYLOAD)));
+                    return;
+                }
+                if (payload.keystoreFile == null || !payload.keystoreFile.isFile() || payload.keystoreFile.length() <= 0) {
+                    runUiSafe(() -> showPatchFailure(PatcherErrors.ERR_SIGN_FAILED,
+                            "缺少签名密钥 " + PayloadAssets.KEYSTORE_NAME
+                                    + "（应位于 APK 内 " + PayloadAssets.ASSET_DIR + "/" + PayloadAssets.KEYSTORE_NAME + "）",
+                            "重新构建/安装本工具；或把 " + PayloadAssets.KEYSTORE_NAME
+                                    + " 放到外部覆盖目录 " + describeOverrideDir()));
+                    return;
+                }
 
                 File outDir = getExternalFilesDir("out");
                 if (outDir == null) {
@@ -1527,13 +1569,15 @@ public class MainActivity extends Activity {
                 String stamp = new SimpleDateFormat("HHmmss", Locale.US).format(new Date());
                 File outFile = new File(outDir, baseName + "-patched-v" + currentVersionName() + "-" + stamp + ".apk");
 
-                appendConsole("[打包] 开始 Patcher.patch -> " + outFile.getAbsolutePath());
+                appendConsole("[打包] 开始 Patcher.patch -> " + outFile.getAbsolutePath()
+                        + "（" + payload.abiCount() + " ABI so，密钥 " + payload.keystoreFile.getName() + "）");
 
                 Patcher.PatchResult result = Patcher.patch(
                         inFile,
                         outFile,
                         payload.dexFile,
-                        payload.soFile,
+                        payload.soFiles,
+                        payload.keystoreFile,
                         (step, total, label) -> runUiSafe(() -> {
                             int pct = total > 0 ? Math.min(100, Math.max(0, (step * 100) / total)) : 0;
                             progressBar.setProgress(pct);
@@ -1581,13 +1625,6 @@ public class MainActivity extends Activity {
                             ? result.message : ErrorBridge.safeMessage(code);
                     String adv = (result != null && !TextUtils.isEmpty(result.advice))
                             ? result.advice : ErrorBridge.safeAdvice(code);
-                    if (PatcherErrors.ERR_NO_PAYLOAD.equals(code)
-                            && payload.ready
-                            && curInspect != null
-                            && !TextUtils.isEmpty(curInspect.appName)) {
-                        msg = "载荷父类不匹配：目标使用自定义 Application（" + curInspect.appName + "）";
-                        adv = "内置静态 payload.dex 仅支持默认 Application；请用 PC 侧编译继承该类的 payload.dex 并放入外部 payload 覆盖目录";
-                    }
                     final String finalCode = code;
                     final String finalMsg = msg;
                     final String finalAdv = adv;

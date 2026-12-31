@@ -85,7 +85,12 @@ jobs:
       - name: 运行 patcher 属性测试（打包器核心不变量）
         env:
           JDK: ${{ env.JAVA_HOME }}
-        run: bash patcher/core/test_property.sh
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export SDK
+          echo "SDK=$SDK"
+          bash patcher/core/test_property.sh
 
       - name: 运行 core 属性测试（Java SelfTest + C 核心主机自测）
         env:

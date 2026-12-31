@@ -23,6 +23,11 @@ import rikka.shizuku.Shizuku;
 public final class ShizukuInstaller {
     public static final int REQUEST_CODE_SHIZUKU = 0x51A0;
 
+    /** 静态 Bootstrap 类名：目标 APK 的 android:name 被改写成它。 */
+    public static final String BOOT_CLASS = "com.ce2apk.Boot";
+    /** 动态 Bootstrap 类名：目标自定位 Application 时由 DynBootDex 生成。 */
+    public static final String DYN_BOOT_CLASS = "com.ce2apk.DynBoot";
+
     private ShizukuInstaller() {}
 
     public enum ConnectionState {
@@ -293,10 +298,10 @@ public final class ShizukuInstaller {
         // Check F-803 crash fingerprints first
         boolean hasFatal = text.contains("FATAL EXCEPTION");
         if (hasFatal) {
-            if (text.contains("ClassNotFoundException") && (text.contains("com.ce2apk.Boot") || text.contains("Boot"))) {
+            if (text.contains("ClassNotFoundException") && mentionsBootClass(text)) {
                 return new StageCheck(true, false, "启动自检",
                         "命中崩溃指纹：ClassNotFoundException（dex 未进入类路径 / 编号冲突）",
-                        "检查 F-108（classesN.dex 编号连续性与 Boot 类存在性）");
+                        "检查 F-108（classesN.dex 编号连续性与 Boot / DynBoot 类存在性）");
             }
             if (text.contains("NoClassDefFoundError")) {
                 return new StageCheck(true, false, "启动自检",
@@ -336,7 +341,20 @@ public final class ShizukuInstaller {
 
         return new StageCheck(true, false, "启动自检",
                 "未在 logcat 检测到 CE2APK 启动标记（进程可能未加载 Bootstrap）",
-                "检查 AndroidManifest.xml 的 android:name 是否指向 com.ce2apk.Boot");
+                "检查 AndroidManifest.xml 的 android:name 是否指向 " + BOOT_CLASS + " / " + DYN_BOOT_CLASS);
+    }
+
+    /**
+     * 静态 Bootstrap（com.ce2apk.Boot）与动态 Bootstrap（com.ce2apk.DynBoot）都要能识别，
+     * 两者的崩溃指纹完全相同，只是类名不同。
+     */
+    static boolean mentionsBootClass(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        return text.contains(BOOT_CLASS)
+                || text.contains(DYN_BOOT_CLASS)
+                || text.contains("Boot");
     }
 
     /**

@@ -22,14 +22,16 @@ final class ApkZip {
 
     static String library(byte[] elf) {
         if (elf.length < 52 || u32(elf, 0) != 0x464c457f || elf[5] != 1) throw new IllegalArgumentException();
+        int machine = u16(elf, 18);
         String abi;
-        switch (u16(elf, 18)) {
+        switch (machine) {
             case 183: abi = "arm64-v8a"; break;
             case 62: abi = "x86_64"; break;
             case 40: abi = "armeabi-v7a"; break;
+            case 3: abi = "x86"; break;
             default: throw new IllegalArgumentException();
         }
-        boolean wide = u16(elf, 18) != 40;
+        boolean wide = machine != 40 && machine != 3;
         int header = wide ? 64 : 52;
         int stride = wide ? 56 : 32;
         if (elf.length < header || elf[4] != (wide ? 2 : 1) || u16(elf, 16) != 3 ||
@@ -44,14 +46,22 @@ final class ApkZip {
     }
 
     static boolean supportsLibrary(String[] abis, String lib) {
-        String abi = lib.substring(4, lib.lastIndexOf('/'));
-        return abis.length == 0 || (abis.length == 1 && abi.equals(abis[0]));
+        return supportsLibraries(abis, Collections.singletonMap(lib, new byte[0]));
     }
 
-    static final long MAX_OUTPUT = 640L << 20;
+    static boolean supportsLibraries(String[] abis, Map<String, byte[]> libs) {
+        if (libs == null || libs.isEmpty()) return false;
+        if (abis.length == 0) return true;
+        for (String abi : abis) {
+            if (!libs.containsKey("lib/" + abi + "/libutil.so")) return false;
+        }
+        return true;
+    }
+
+    static final long MAX_OUTPUT = 2L << 30;
     private static final long MAX_DIRECTORY = 32L << 20;
-    private static final long MAX_ENTRY = 128L << 20;
-    private static final long MAX_TOTAL = 512L << 20;
+    static final long MAX_ENTRY = 512L << 20;
+    static final long MAX_TOTAL = 2L << 30;
     private static final long MAX_BUFFER = 64L << 20;
 
     static final class LimitExceeded extends IOException {
@@ -148,6 +158,14 @@ final class ApkZip {
 
     static void rewrite(ZipFile zip, File dest, byte[] manifest, byte[] dex,
                         String lib, byte[] so) throws IOException {
+        rewrite(zip, dest,
+                Collections.singletonMap(MANIFEST, manifest),
+                Collections.singletonList(dex),
+                Collections.singletonMap(lib, so));
+    }
+
+    static void rewrite(ZipFile zip, File dest, Map<String, byte[]> replacements,
+                        List<byte[]> extraDexes, Map<String, byte[]> libs) throws IOException {
         try (BudgetOutput file = new BudgetOutput(new FileOutputStream(dest));
              ZipOutputStream out = new ZipOutputStream(file)) {
             long remaining = MAX_TOTAL;
@@ -158,16 +176,24 @@ final class ApkZip {
                 String name = e.getName();
                 if (name.toUpperCase(Locale.ROOT).matches("META-INF/[^/]+\\.(RSA|SF|MF|DSA|EC)")) continue;
                 max = Math.max(max, number(name));
-                if (name.equals(lib)) throw new IOException("library collision");
-                byte[] replacement = MANIFEST.equals(name) ? manifest : null;
+                if (libs.containsKey(name)) throw new IOException("library collision: " + name);
+                byte[] replacement = replacements.get(name);
                 try (InputStream in = replacement == null ? zip.getInputStream(e) : new ByteArrayInputStream(replacement)) {
-                    remaining -= put(remaining, file, out, name, in, e.getMethod(), replacement == null ? e.getSize() : replacement.length,
-                        replacement == null ? e.getCrc() : crc(replacement));
+                    remaining -= put(remaining, file, out, name, in, e.getMethod(),
+                            replacement == null ? e.getSize() : replacement.length,
+                            replacement == null ? e.getCrc() : crc(replacement));
                 }
             }
-            remaining -= put(remaining, file, out, "classes" + Math.addExact(max, 1) + ".dex", new ByteArrayInputStream(dex),
-                ZipEntry.DEFLATED, dex.length, crc(dex));
-            remaining -= put(remaining, file, out, lib, new ByteArrayInputStream(so), ZipEntry.STORED, so.length, crc(so));
+            for (byte[] dex : extraDexes) {
+                max = Math.addExact(max, 1);
+                remaining -= put(remaining, file, out, "classes" + max + ".dex", new ByteArrayInputStream(dex),
+                        ZipEntry.DEFLATED, dex.length, crc(dex));
+            }
+            for (Map.Entry<String, byte[]> libEntry : libs.entrySet()) {
+                byte[] so = libEntry.getValue();
+                remaining -= put(remaining, file, out, libEntry.getKey(), new ByteArrayInputStream(so),
+                        ZipEntry.STORED, so.length, crc(so));
+            }
         }
     }
 
@@ -185,7 +211,7 @@ final class ApkZip {
             entry.setSize(size);
             entry.setCrc(checksum);
             long offset = file.position + 30 + name.getBytes(StandardCharsets.UTF_8).length;
-            int alignment = name.endsWith(".so") ? 16384 : 4096;
+            int alignment = name.endsWith(".so") ? 16384 : 4;
             // Android alignment extra field: ID, length, alignment, then zero padding.
             int length = 6 + (int)(-(offset + 6) & (alignment - 1));
             byte[] extra = new byte[length];
@@ -227,16 +253,22 @@ final class ApkZip {
         return position;
     }
 
-    // Use central-directory pointers, since a signed APK may contain data descriptors and a signing block.
     static void checkAlignment(File apk, String lib) throws IOException {
+        checkAlignment(apk, Collections.singleton(lib));
+    }
+
+    // Use central-directory pointers, since a signed APK may contain data descriptors and a signing block.
+    static void checkAlignment(File apk, Collection<String> libs) throws IOException {
+        if (libs == null || libs.isEmpty()) throw new IOException("no libraries to verify");
+        Set<String> required = new HashSet<>(libs);
+        Set<String> found = new HashSet<>();
         try (RandomAccessFile f = new RandomAccessFile(apk, "r")) {
             long end = directoryEnd(f);
             f.seek(end + 10);
-            int count = Short.toUnsignedInt(Short.reverseBytes(f.readShort()));
+            int count = Short.reverseBytes(f.readShort()) & 0xFFFF;
             f.seek(end + 16);
-            long pos = Integer.toUnsignedLong(Integer.reverseBytes(f.readInt()));
+            long pos = Integer.reverseBytes(f.readInt()) & 0xFFFFFFFFL;
             byte[] central = new byte[46], local = new byte[30];
-            boolean found = false;
             for (int i = count; i > 0; i--) {
                 f.seek(pos);
                 f.readFully(central);
@@ -252,9 +284,13 @@ final class ApkZip {
                 long data = f.getFilePointer() + u16(local, 26) + u16(local, 28);
                 if (u32(local, 0) != 0x04034b50 || u16(local, 8) != 0 || u16(central, 10) != 0 ||
                     data % (so ? 16384 : 4) != 0) throw new IOException(name);
-                found |= lib.equals(name);
+                if (required.contains(name)) found.add(name);
             }
-            if (!found) throw new IOException(lib);
+            if (!found.containsAll(required)) {
+                Set<String> missing = new HashSet<>(required);
+                missing.removeAll(found);
+                throw new IOException("missing aligned libs: " + missing);
+            }
         }
     }
 }

@@ -90,6 +90,7 @@ public class Panel extends LinearLayout {
 
     private static final String PREFS_NAME = "ce2apk_panel";
     private static final String PREF_SCOPE_PICKER_FULL_MODE = "scope_picker_full_mode";
+    private static final String PREF_OVERFLOW_MODE = "overflow_mode";
 
     private static final String[] EMU_FILTER_LABELS = {
             "全部", "GBA", "SFC·MD", "PS1", "NDS·N64", "PSP·PS2", "GC·Wii·3DS"
@@ -177,7 +178,7 @@ public class Panel extends LinearLayout {
     public static final class AddressEntry {
         public String label;
         public long address;
-        public final String type;
+        public String type;
         public String value;
         public boolean frozen;
         public long rawValue;
@@ -633,6 +634,7 @@ public class Panel extends LinearLayout {
     private TextView settingRefresh;
     private TextView settingScope;
     private TextView settingBigEndian;
+    private TextView settingOverflowMode;
     private TextView settingAutoRetract;
     private TextView settingOpacity;
     private TextView settingDiagnostics;
@@ -664,6 +666,7 @@ public class Panel extends LinearLayout {
     private boolean unsignedMode = false;
     private boolean floatApproxMode = false;
     private boolean bigEndianMode = false;
+    private int overflowMode = ValueFormat.OVERFLOW_STRICT;
     private String groupSearchExpr = "";
     private String stringSearchText = "";
     private int stringSearchCharset = GroupPattern.CHARSET_UTF8;
@@ -6150,51 +6153,39 @@ public class Panel extends LinearLayout {
             showFeedback("该地址正在探测，请先取消探针");
             return;
         }
-        final int type = editingResultType;
-        final boolean effHex = effectiveHexMode(type);
-        final boolean isXorWrite = editingResultXorActive && isIntType(type);
+        final int origType = editingResultType;
+        final boolean effHex = effectiveHexMode(origType);
+        final boolean isXorWrite = editingResultXorActive && isIntType(origType);
         final long xorKey = editingResultXorKey;
         final String rawText = editBuf.toString();
+        final boolean useUnsigned = unsignedMode && isUnsignedEligibleType(origType);
+        final int usedOverflow = effectiveOverflowModeForWrite(isXorWrite);
 
-        boolean useLongApi = false;
-        long longVal = 0L;
-        double doubleVal = 0.0;
-        if (isIntType(type)) {
-            Long parsedLong = parseIntForMode(rawText, type, effHex);
-            if (parsedLong != null) {
-                useLongApi = true;
-                longVal = parsedLong;
-                doubleVal = (double) parsedLong;
-            } else {
-                if (unsignedMode && isUnsignedEligibleType(type)) {
-                    showFeedback("数值格式错误或超出无符号 " + safeTypeName(type) + " 范围");
-                    return;
-                }
-                if (isXorWrite) {
-                    parseValueWithFeedback(rawText, type, effHex);
-                    return;
-                }
-            }
+        final ValueFormat.WriteParseResult parsed;
+        try {
+            parsed = ValueFormat.parseForWrite(rawText, origType, effHex, useUnsigned, usedOverflow);
+        } catch (Throwable t) {
+            showFeedback("数值解析异常: " + t.getMessage());
+            return;
         }
-        if (!useLongApi) {
-            Double parsed = parseValueWithFeedback(rawText, type, effHex);
-            if (parsed == null) {
-                return;
-            }
-            doubleVal = parsed;
+        if (parsed == null || !parsed.ok) {
+            showFeedback(formatWriteParseError(rawText, origType, useUnsigned));
+            return;
         }
 
-        final boolean fUseLong = useLongApi;
-        final long fLongVal = longVal;
-        final double valueToWrite = doubleVal;
+        final int writeType = parsed.actualType;
+        final boolean widened = parsed.widened;
+        final boolean fUseLong = parsed.isInt;
+        final long fLongVal = parsed.intVal;
+        final double valueToWrite = parsed.floatVal;
         final AddressEntry existingEntry = findAddressEntry(addr);
         final int freezeModeSnap = (existingEntry != null) ? existingEntry.freezeMode : Native.FREEZE_EQ;
         final boolean hasOrigFreezeVal = (existingEntry != null && existingEntry.frozen);
         final long origFreezeLongVal = (hasOrigFreezeVal && existingEntry.freezeIsInt)
                 ? existingEntry.freezeLongValue
                 : ((existingEntry != null && existingEntry.hasRawValue)
-                ? (isXorWrite ? RegionHelper.xorDecodeSigned(existingEntry.rawValue, xorKey, type)
-                : rawToSignedLong(existingEntry.rawValue, type))
+                ? (isXorWrite ? RegionHelper.xorDecodeSigned(existingEntry.rawValue, xorKey, origType)
+                : rawToSignedLong(existingEntry.rawValue, origType))
                 : fLongVal);
         final double origFreezeDoubleVal = hasOrigFreezeVal ? existingEntry.freezeValue : valueToWrite;
         final int gen = scanGeneration;
@@ -6207,22 +6198,28 @@ public class Panel extends LinearLayout {
             String err = null;
             try {
                 Integer liveFrozenType = liveFrozenTypeByAddr.get(addr);
-                boolean shouldFreeze = (liveFrozenType != null && liveFrozenType == type);
+                boolean shouldFreeze = (liveFrozenType != null && (liveFrozenType == origType || liveFrozenType == writeType));
                 if (shouldFreeze) {
+                    if (widened) {
+                        try {
+                            Native.unfreeze(addr);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     writeRc = fUseLong
-                            ? nativeWriteAndRefreezeInt(addr, type, fLongVal, origFreezeLongVal, freezeModeSnap, isXorWrite, xorKey)
-                            : nativeWriteAndRefreezeFloat(addr, type, valueToWrite, origFreezeDoubleVal, freezeModeSnap);
+                            ? nativeWriteAndRefreezeInt(addr, writeType, fLongVal, origFreezeLongVal, freezeModeSnap, isXorWrite, xorKey)
+                            : nativeWriteAndRefreezeFloat(addr, writeType, valueToWrite, origFreezeDoubleVal, freezeModeSnap);
                     updatedFreeze = (writeRc == 1);
                 } else if (isXorWrite) {
-                    long encodedSigned = rawToSignedLong(RegionHelper.xorEncode(fLongVal, xorKey, type), type);
-                    writeRc = nativeWriteInt(addr, type, encodedSigned);
+                    long encodedSigned = rawToSignedLong(RegionHelper.xorEncode(fLongVal, xorKey, writeType), writeType);
+                    writeRc = nativeWriteInt(addr, writeType, encodedSigned);
                 } else {
                     writeRc = fUseLong
-                            ? nativeWriteInt(addr, type, fLongVal)
-                            : Native.write(addr, type, valueToWrite);
+                            ? nativeWriteInt(addr, writeType, fLongVal)
+                            : Native.write(addr, writeType, valueToWrite);
                 }
                 if (writeRc == 1) {
-                    freshRaw = Native.readRaw(addr, type);
+                    freshRaw = Native.readRaw(addr, writeType);
                 }
             } catch (UnsatisfiedLinkError ule) {
                 err = "写入失败：Native 库未加载";
@@ -6246,22 +6243,30 @@ public class Panel extends LinearLayout {
                         ResultPage page = pageCache.get(pageIdx);
                         if (page != null && offset >= 0 && offset < page.raws.length && page.addrs[offset] == addr) {
                             page.raws[offset] = finalRaw;
+                            if (widened && page.types != null && offset < page.types.length) {
+                                page.types[offset] = writeType;
+                            }
                         }
                     }
                     long displayRaw = isXorWrite
-                            ? RegionHelper.xorDecodeSigned(finalRaw, xorKey, type)
+                            ? RegionHelper.xorDecodeSigned(finalRaw, xorKey, writeType)
                             : finalRaw;
-                    String formatted = formatRawForDisplay(displayRaw, type, effHex);
-                    updateAddressRowInPlace(addr, type, finalRaw, formatted, finalUpdatedFreeze, valueToWrite, fLongVal, fUseLong);
+                    String formatted = formatRawForDisplay(displayRaw, writeType, effectiveHexMode(writeType));
+                    updateAddressRowInPlace(addr, origType, writeType, finalRaw, formatted, finalUpdatedFreeze, valueToWrite, fLongVal, fUseLong);
                     AddressEntry syncedEntry = findAddressEntry(addr);
                     if (syncedEntry != null && !syncedEntry.anchorDrifted) {
                         captureAnchorForEntryAsync(syncedEntry);
                     }
                     cancelResultEdit(true);
                     resultAdapter.notifyDataSetChanged();
-                    showFeedback((isXorWrite ? "已写入内存(XOR) " : "已写入内存 ")
-                            + formatAddr(addr) + " = " + formatted
-                            + "\n请在游戏进行中验证，结算画面可能不刷新");
+                    String ovToast = formatOverflowWriteToast(origType, parsed, usedOverflow, isXorWrite, formatted);
+                    if (ovToast != null) {
+                        showFeedback(ovToast);
+                    } else {
+                        showFeedback((isXorWrite ? "已写入内存(XOR) " : "已写入内存 ")
+                                + formatAddr(addr) + " = " + formatted
+                                + "\n请在游戏进行中验证，结算画面可能不刷新");
+                    }
                 } else {
                     showFeedback("写入失败（地址不可写或数值被拒）");
                 }
@@ -7746,6 +7751,14 @@ public class Panel extends LinearLayout {
             setBigEndianMode(!bigEndianMode);
         });
 
+        settingOverflowMode = addSettingRow(ctx, settingsColRight, "越界写入模式", v -> {
+            overflowMode = (normalizeOverflowMode(overflowMode) + 1) % 4;
+            saveSettings(ctx);
+            refreshSettingsViews();
+            setStatusText("越界写入: " + overflowModeLabel(overflowMode));
+            showFeedback("越界写入模式：" + overflowModeDesc(overflowMode));
+        });
+
         settingAutoRetract = addSettingRow(ctx, settingsColRight, "悬浮球贴边半缩进", v -> {
             autoRetractSetting = !autoRetractSetting;
             saveSettings(ctx);
@@ -8227,51 +8240,41 @@ public class Panel extends LinearLayout {
             showFeedback("该地址正在探测，请先取消探针");
             return;
         }
-        final int type = typeCodeFromName(entry.type);
-        final boolean effHex = effectiveHexMode(type);
-        final boolean isXorWrite = entry.xorActive && isIntType(type);
+        final int origType = typeCodeFromName(entry.type);
+        final boolean effHex = effectiveHexMode(origType);
+        final boolean isXorWrite = entry.xorActive && isIntType(origType);
         final long xorKey = entry.xorKey;
         final int freezeModeSnap = entry.freezeMode;
+        final boolean useUnsigned = unsignedMode && isUnsignedEligibleType(origType);
+        final int usedOverflow = effectiveOverflowModeForWrite(isXorWrite);
 
-        boolean useLongApi = false;
-        long longVal = 0L;
-        double doubleVal = 0.0;
-        if (isIntType(type)) {
-            Long parsedLong = parseIntForMode(raw, type, effHex);
-            if (parsedLong != null) {
-                useLongApi = true;
-                longVal = parsedLong;
-                doubleVal = (double) parsedLong;
-            } else {
-                if (unsignedMode && isUnsignedEligibleType(type)) {
-                    showFeedback("数值格式错误或超出无符号 " + safeTypeName(type) + " 范围");
-                    return;
-                }
-                if (isXorWrite) {
-                    parseValueWithFeedback(raw, type, effHex);
-                    return;
-                }
-            }
+        final ValueFormat.WriteParseResult parsed;
+        try {
+            parsed = ValueFormat.parseForWrite(raw, origType, effHex, useUnsigned, usedOverflow);
+        } catch (Throwable t) {
+            showFeedback("数值解析异常: " + t.getMessage());
+            return;
         }
-        if (!useLongApi) {
-            Double parsed = parseValueWithFeedback(raw, type, effHex);
-            if (parsed == null) {
-                return;
-            }
-            doubleVal = parsed;
+        if (parsed == null || !parsed.ok) {
+            showFeedback(formatWriteParseError(raw, origType, useUnsigned));
+            return;
         }
-        final boolean fUseLong = useLongApi;
-        final long fLongVal = longVal;
-        final double val = doubleVal;
+
+        final int writeType = parsed.actualType;
+        final boolean widened = parsed.widened;
+        final boolean fUseLong = parsed.isInt;
+        final long fLongVal = parsed.intVal;
+        final double val = parsed.floatVal;
         final long origFreezeLongVal = entry.freezeIsInt
                 ? entry.freezeLongValue
                 : (entry.hasRawValue
-                ? (isXorWrite ? RegionHelper.xorDecodeSigned(entry.rawValue, xorKey, type)
-                : rawToSignedLong(entry.rawValue, type))
+                ? (isXorWrite ? RegionHelper.xorDecodeSigned(entry.rawValue, xorKey, origType)
+                : rawToSignedLong(entry.rawValue, origType))
                 : fLongVal);
         final double origFreezeDoubleVal = entry.frozen ? entry.freezeValue : val;
         final long oldAddr = entry.address;
-        final int elemSize = typeByteSize(type);
+        final int origElemSize = typeByteSize(origType);
+        final int writeElemSize = typeByteSize(writeType);
         final byte[] snapPre = entry.anchorPre;
         final byte[] snapPost = entry.anchorPost;
         final boolean hasAnchor = hasValidAnchorBytes(snapPre, snapPost);
@@ -8312,10 +8315,10 @@ public class Panel extends LinearLayout {
                     }
                 }
                 if (!autoRelocated && !ptrResolvedValid && hasAnchor) {
-                    boolean ok = safeVerifyAnchorOnIo(oldAddr, elemSize, snapPre, snapPost);
+                    boolean ok = safeVerifyAnchorOnIo(oldAddr, origElemSize, snapPre, snapPost);
                     if (!ok) {
                         long reloc = safeRelocateByAnchorOnIo(
-                                oldAddr, elemSize, snapPre, snapPost,
+                                oldAddr, origElemSize, snapPre, snapPost,
                                 snapExpectedRaw, snapHasExpected, snapRegStart, snapRegEnd
                         );
                         if (reloc != 0L && reloc != oldAddr) {
@@ -8328,11 +8331,17 @@ public class Panel extends LinearLayout {
                 }
 
                 Integer liveFrozenType = liveFrozenTypeByAddr.get(oldAddr);
-                boolean shouldFreeze = (liveFrozenType != null && liveFrozenType == type);
+                boolean shouldFreeze = (liveFrozenType != null && (liveFrozenType == origType || liveFrozenType == writeType));
                 if (shouldFreeze) {
+                    if (widened) {
+                        try {
+                            Native.unfreeze(writeAddr);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     rc = fUseLong
-                            ? nativeWriteAndRefreezeInt(writeAddr, type, fLongVal, origFreezeLongVal, freezeModeSnap, isXorWrite, xorKey)
-                            : nativeWriteAndRefreezeFloat(writeAddr, type, val, origFreezeDoubleVal, freezeModeSnap);
+                            ? nativeWriteAndRefreezeInt(writeAddr, writeType, fLongVal, origFreezeLongVal, freezeModeSnap, isXorWrite, xorKey)
+                            : nativeWriteAndRefreezeFloat(writeAddr, writeType, val, origFreezeDoubleVal, freezeModeSnap);
                     updatedFreeze = (rc == 1);
                     if (autoRelocated && updatedFreeze) {
                         try {
@@ -8345,17 +8354,17 @@ public class Panel extends LinearLayout {
                     } catch (Throwable ignored) {
                     }
                 } else if (isXorWrite) {
-                    long encodedSigned = rawToSignedLong(RegionHelper.xorEncode(fLongVal, xorKey, type), type);
-                    rc = nativeWriteInt(writeAddr, type, encodedSigned);
+                    long encodedSigned = rawToSignedLong(RegionHelper.xorEncode(fLongVal, xorKey, writeType), writeType);
+                    rc = nativeWriteInt(writeAddr, writeType, encodedSigned);
                 } else {
                     rc = fUseLong
-                            ? nativeWriteInt(writeAddr, type, fLongVal)
-                            : Native.write(writeAddr, type, val);
+                            ? nativeWriteInt(writeAddr, writeType, fLongVal)
+                            : Native.write(writeAddr, writeType, val);
                 }
                 if (rc == 1) {
-                    freshRaw = Native.readRaw(writeAddr, type);
+                    freshRaw = Native.readRaw(writeAddr, writeType);
                     if (!driftDetected) {
-                        freshAnchor = readAnchorBytesOnIo(writeAddr, elemSize);
+                        freshAnchor = readAnchorBytesOnIo(writeAddr, writeElemSize);
                     }
                 }
             } catch (UnsatisfiedLinkError ule) {
@@ -8390,12 +8399,15 @@ public class Panel extends LinearLayout {
                         }
                         return;
                     }
+                    if (widened) {
+                        entry.type = safeTypeName(writeType);
+                    }
                     if (finalAutoRelocated) {
                         entry.address = finalWriteAddr;
                         liveFrozenTypeByAddr.remove(oldAddr);
                         if (finalUpdatedFreeze) {
                             if (entry.frozen) {
-                                liveFrozenTypeByAddr.put(finalWriteAddr, type);
+                                liveFrozenTypeByAddr.put(finalWriteAddr, writeType);
                             } else {
                                 unfreezeOrphanAsync(finalWriteAddr);
                             }
@@ -8406,13 +8418,17 @@ public class Panel extends LinearLayout {
                         if (probePausedFreeze && probePausedFreezeAddr == oldAddr) {
                             probePausedFreezeAddr = finalWriteAddr;
                         }
-                    } else if (finalUpdatedFreeze && !entry.frozen) {
-                        unfreezeOrphanAsync(finalWriteAddr);
+                    } else if (finalUpdatedFreeze) {
+                        if (entry.frozen) {
+                            liveFrozenTypeByAddr.put(finalWriteAddr, writeType);
+                        } else {
+                            unfreezeOrphanAsync(finalWriteAddr);
+                        }
                     }
                     entry.rawValue = finalRaw;
                     entry.hasRawValue = true;
                     entry.mapped = true;
-                    entry.value = formatEntryRawForDisplay(entry, finalRaw, type);
+                    entry.value = formatEntryRawForDisplay(entry, finalRaw, writeType);
                     if (finalUpdatedFreeze && entry.frozen) {
                         entry.freezeValue = val;
                         entry.freezeLongValue = fLongVal;
@@ -8427,18 +8443,22 @@ public class Panel extends LinearLayout {
                     } else if (finalDriftDetected) {
                         entry.anchorDrifted = true;
                     }
-                    updateSearchRowInPlace(entry.address, type, finalRaw, entry.value, -1);
+                    updateSearchRowInPlace(entry.address, writeType, finalRaw, entry.value, -1);
                     editingAddressIndex = -1;
                     editBuf.setLength(0);
                     addressInputBanner.setVisibility(GONE);
                     keypadVisible = false;
                     updateKeypadVisibility();
                     renderAddressTable();
+                    String ovToast = formatOverflowWriteToast(origType, parsed, usedOverflow, isXorWrite, entry.value);
                     if (finalAutoRelocated) {
                         Log.i(Boot.TAG, "[ui] write_auto_relocate old=" + formatAddr(oldAddr)
                                 + " new=" + formatAddr(finalWriteAddr) + " byPtr=" + finalRelocatedByPtr);
                         showFeedback((finalRelocatedByPtr ? "已按指针追回并写入 " : "检测到搬家，已自动追回并写入 ")
-                                + formatAddr(finalWriteAddr) + " (" + formatSignedHexDelta(oldAddr, finalWriteAddr) + ") = " + entry.value);
+                                + formatAddr(finalWriteAddr) + " (" + formatSignedHexDelta(oldAddr, finalWriteAddr) + ") = " + entry.value
+                                + (ovToast != null ? (" · " + ovToast) : ""));
+                    } else if (ovToast != null) {
+                        showFeedback(ovToast + (finalDriftDetected ? "（上下文已变化，若无效请点「追址」）" : ""));
                     } else if (finalDriftDetected) {
                         showFeedback((isXorWrite ? "已写入(XOR) " : "已写入 ") + formatAddr(entry.address)
                                 + " = " + entry.value + "（上下文已变化，若无效请点「追址」）");
@@ -10835,26 +10855,24 @@ public class Panel extends LinearLayout {
         final boolean isXor = activeScanXor && activeScanXorRound >= 1 && sessionType != Native.T_ALL;
         final boolean isUnsigned = unsignedMode;
         final boolean isHex = hexMode;
+        final int snapOverflowMode = normalizeOverflowMode(overflowMode);
 
         // Pre-validate for single-type sessions so invalid input fails fast
+        ValueFormat.WriteParseResult singlePreParsed = null;
         if (sessionType != Native.T_ALL) {
             boolean effHex = !isFloatType(sessionType) && isHex;
-            if (isIntType(sessionType)) {
-                Long parsed = parseIntForMode(targetStr, sessionType, effHex);
-                if (parsed == null) {
-                    showFeedback("目标值非法或超出 " + safeTypeName(sessionType) + " 范围");
-                    return;
-                }
-            } else {
-                Double d = ValueFormat.parse(targetStr, sessionType, false);
-                if (d == null) {
-                    showFeedback("目标值非法（需有效浮点数）");
-                    return;
-                }
+            boolean useUns = isUnsigned && isUnsignedEligibleType(sessionType);
+            int usedOv = (isXor && snapOverflowMode == ValueFormat.OVERFLOW_AUTO_WIDEN)
+                    ? ValueFormat.OVERFLOW_CLAMP : snapOverflowMode;
+            singlePreParsed = ValueFormat.parseForWrite(targetStr, sessionType, effHex, useUns, usedOv);
+            if (singlePreParsed == null || !singlePreParsed.ok) {
+                showFeedback(formatWriteParseError(targetStr, sessionType, useUns));
+                return;
             }
         } else {
-            Double d = ValueFormat.parse(targetStr, Native.T_F64, false);
-            if (d == null) {
+            ValueFormat.WriteParseResult checkAll = ValueFormat.parseForWrite(
+                    targetStr, Native.T_F64, false, false, snapOverflowMode);
+            if (checkAll == null || !checkAll.ok) {
                 showFeedback("目标值非法（需有效数值）");
                 return;
             }
@@ -10868,6 +10886,11 @@ public class Panel extends LinearLayout {
             List<BatchBackupItem> backups = new ArrayList<>();
             int okCount = 0;
             int attemptCount = 0;
+            int widenedCount = 0;
+            int adjustedCount = 0;
+            int lastOrigType = sessionType;
+            ValueFormat.WriteParseResult lastAdjustedRes = null;
+            int lastUsedOv = snapOverflowMode;
             String err = null;
             try {
                 long[] addrs = Native.resultAddrs(0, total);
@@ -10876,8 +10899,11 @@ public class Panel extends LinearLayout {
                     err = "读取候选地址失败";
                 } else {
                     int actualEnd = Math.min(endIdx, addrs.length);
-                    // Phase 1: Snapshot ALL original raw values before writing any address (safe for T_ALL overlaps)
+                    // Phase 1: Parse + snapshot ALL original raw values at actualType width before writing any address
                     List<BatchBackupItem> planned = new ArrayList<>(Math.max(0, actualEnd - startIdx));
+                    List<ValueFormat.WriteParseResult> plannedParsed = new ArrayList<>(Math.max(0, actualEnd - startIdx));
+                    List<Integer> plannedOrigTypes = new ArrayList<>(Math.max(0, actualEnd - startIdx));
+                    List<Integer> plannedOvModes = new ArrayList<>(Math.max(0, actualEnd - startIdx));
                     for (int i = startIdx; i < actualEnd; i++) {
                         long addr = addrs[i];
                         int rType = (sessionType == Native.T_ALL)
@@ -10892,36 +10918,51 @@ public class Panel extends LinearLayout {
                             } catch (Throwable ignored) {
                             }
                         }
-                        long oldRaw = Native.readRaw(addr, rType);
-                        planned.add(new BatchBackupItem(addr, rType, oldRaw, rowXor, rowXorKey));
+                        boolean effHex = !isFloatType(rType) && isHex && sessionType != Native.T_ALL;
+                        boolean useUns = isUnsigned && isUnsignedEligibleType(rType);
+                        int rowOv = (rowXor && snapOverflowMode == ValueFormat.OVERFLOW_AUTO_WIDEN)
+                                ? ValueFormat.OVERFLOW_CLAMP : snapOverflowMode;
+                        ValueFormat.WriteParseResult pr = ValueFormat.parseForWrite(targetStr, rType, effHex, useUns, rowOv);
+                        int snapType = (pr != null && pr.ok) ? pr.actualType : rType;
+                        long oldRaw = Native.readRaw(addr, snapType);
+                        planned.add(new BatchBackupItem(addr, snapType, oldRaw, rowXor, rowXorKey));
+                        plannedParsed.add(pr);
+                        plannedOrigTypes.add(rType);
+                        plannedOvModes.add(rowOv);
                     }
                     // Phase 2: Perform writes in order and record succeeded items
-                    for (BatchBackupItem item : planned) {
+                    for (int i = 0; i < planned.size(); i++) {
+                        BatchBackupItem item = planned.get(i);
+                        ValueFormat.WriteParseResult pr = plannedParsed.get(i);
                         attemptCount++;
-                        int wRc = 0;
-                        if (isIntType(item.type)) {
-                            boolean effHex = isHex && sessionType != Native.T_ALL;
-                            Long parsed = (isUnsigned && isUnsignedEligibleType(item.type))
-                                    ? ValueFormat.parseUnsignedIntToSignedLong(targetStr, item.type, effHex)
-                                    : parseIntLong(targetStr, item.type, effHex);
-                            if (parsed != null) {
-                                long lv = parsed.longValue();
-                                if (item.xorActive) {
-                                    long enc = rawToSignedLong(RegionHelper.xorEncode(lv, item.xorKey, item.type), item.type);
-                                    wRc = nativeWriteInt(item.addr, item.type, enc);
-                                } else {
-                                    wRc = nativeWriteInt(item.addr, item.type, lv);
-                                }
+                        if (pr == null || !pr.ok) {
+                            continue;
+                        }
+                        int wRc;
+                        if (pr.isInt) {
+                            if (item.xorActive) {
+                                long enc = rawToSignedLong(RegionHelper.xorEncode(pr.intVal, item.xorKey, pr.actualType), pr.actualType);
+                                wRc = nativeWriteInt(item.addr, pr.actualType, enc);
+                            } else {
+                                wRc = nativeWriteInt(item.addr, pr.actualType, pr.intVal);
                             }
                         } else {
-                            Double parsed = ValueFormat.parse(targetStr, item.type, false);
-                            if (parsed != null) {
-                                wRc = Native.write(item.addr, item.type, parsed.doubleValue());
-                            }
+                            wRc = Native.write(item.addr, pr.actualType, pr.floatVal);
                         }
                         if (wRc == 1) {
                             backups.add(item);
                             okCount++;
+                            if (pr.widened) {
+                                widenedCount++;
+                                lastOrigType = plannedOrigTypes.get(i);
+                                lastAdjustedRes = pr;
+                                lastUsedOv = plannedOvModes.get(i);
+                            } else if (pr.adjusted) {
+                                adjustedCount++;
+                                lastOrigType = plannedOrigTypes.get(i);
+                                lastAdjustedRes = pr;
+                                lastUsedOv = plannedOvModes.get(i);
+                            }
                         }
                     }
                 }
@@ -10931,6 +10972,11 @@ public class Panel extends LinearLayout {
             final List<BatchBackupItem> fBackups = backups;
             final int fOk = okCount;
             final int fAttempt = attemptCount;
+            final int fWidened = widenedCount;
+            final int fAdjusted = adjustedCount;
+            final int fLastOrigType = lastOrigType;
+            final ValueFormat.WriteParseResult fLastAdjRes = lastAdjustedRes;
+            final int fLastUsedOv = lastUsedOv;
             final String fErr = err;
             mainHandler.post(() -> {
                 batchInFlight = false;
@@ -10944,7 +10990,19 @@ public class Panel extends LinearLayout {
                     lastBatchBackup.clear();
                     lastBatchBackup.addAll(fBackups);
                 }
-                String msg = sliceName + "完成：成功写入 " + fOk + "/" + fAttempt + " 条 = " + targetStr;
+                String extra = "";
+                if (fWidened > 0 && fLastAdjRes != null) {
+                    extra = "（含 " + fWidened + " 条自由扩宽 " + safeTypeName(fLastOrigType)
+                            + "→" + safeTypeName(fLastAdjRes.actualType) + "，注意邻字节）";
+                } else if (fAdjusted > 0 && fLastAdjRes != null) {
+                    String adjDisp = fLastAdjRes.isInt
+                            ? formatRawForDisplay(fLastAdjRes.intVal, fLastAdjRes.actualType, effectiveHexMode(fLastAdjRes.actualType))
+                            : Double.toString(fLastAdjRes.floatVal);
+                    extra = (fLastUsedOv == ValueFormat.OVERFLOW_TRUNCATE)
+                            ? ("（已截断为 " + adjDisp + "）")
+                            : ("（已钳制为 " + adjDisp + "）");
+                }
+                String msg = sliceName + "完成：成功写入 " + fOk + "/" + fAttempt + " 条 = " + targetStr + extra;
                 batchEditStatusTv.setText(msg + "（可缩球回游戏验证，无效点「还原」）");
                 syncBatchEditButtons();
                 refreshCachedResultValues();
@@ -13795,6 +13853,11 @@ public class Panel extends LinearLayout {
             settingBigEndian.setText(bigEndianMode ? "开启 [BE]" : "关闭 [LE]");
             settingBigEndian.setTextColor(bigEndianMode ? UiStyle.HEX_AMBER : UiStyle.TEXT_SECONDARY);
         }
+        if (settingOverflowMode != null) {
+            settingOverflowMode.setText(overflowModeLabel(overflowMode));
+            settingOverflowMode.setTextColor(overflowMode == ValueFormat.OVERFLOW_STRICT
+                    ? UiStyle.ACCENT : UiStyle.HEX_AMBER);
+        }
         settingAutoRetract.setText(autoRetractSetting ? "开启" : "关闭");
         settingOpacity.setText(PANEL_ALPHAS[opacityIdx] + "%");
         String diag = "诊断: Native=" + (nativeLoadedFlag ? "so_loaded" : "not_loaded")
@@ -13821,6 +13884,7 @@ public class Panel extends LinearLayout {
             unsignedMode = sp.getBoolean("unsigned_mode", false);
             floatApproxMode = sp.getBoolean("float_approx_mode", false);
             bigEndianMode = sp.getBoolean("big_endian_mode", false);
+            overflowMode = normalizeOverflowMode(sp.getInt(PREF_OVERFLOW_MODE, ValueFormat.OVERFLOW_STRICT));
             probeDurationIdx = clampIdx(sp.getInt("probe_duration_idx", 1), PROBE_DURATIONS_MS.length);
             autoCollapseEnabled = sp.getBoolean("auto_collapse", true);
             refreshIdx = clampIdx(sp.getInt("refresh_idx", 2), REFRESH_MS.length);
@@ -13848,6 +13912,7 @@ public class Panel extends LinearLayout {
                     .putBoolean("unsigned_mode", unsignedMode)
                     .putBoolean("float_approx_mode", floatApproxMode)
                     .putBoolean("big_endian_mode", bigEndianMode)
+                    .putInt(PREF_OVERFLOW_MODE, normalizeOverflowMode(overflowMode))
                     .putInt("probe_duration_idx", probeDurationIdx)
                     .putInt("probe_duration_ms", getProbeDurationMs())
                     .putBoolean("auto_collapse", autoCollapseEnabled)
@@ -13863,6 +13928,85 @@ public class Panel extends LinearLayout {
     /* =========================================================================
        ValueFormat & Formatting / Validation Helpers
        ========================================================================= */
+
+    private static int normalizeOverflowMode(int mode) {
+        if (mode == ValueFormat.OVERFLOW_CLAMP
+                || mode == ValueFormat.OVERFLOW_TRUNCATE
+                || mode == ValueFormat.OVERFLOW_AUTO_WIDEN) {
+            return mode;
+        }
+        return ValueFormat.OVERFLOW_STRICT;
+    }
+
+    private static String overflowModeLabel(int mode) {
+        switch (mode) {
+            case ValueFormat.OVERFLOW_CLAMP:
+                return "钳制上限";
+            case ValueFormat.OVERFLOW_TRUNCATE:
+                return "低位截断";
+            case ValueFormat.OVERFLOW_AUTO_WIDEN:
+                return "自由扩宽";
+            case ValueFormat.OVERFLOW_STRICT:
+            default:
+                return "严格拦截";
+        }
+    }
+
+    private static String overflowModeDesc(int mode) {
+        switch (mode) {
+            case ValueFormat.OVERFLOW_CLAMP:
+                return "钳制上限（金山安全版：超界按最大/最小值写入）";
+            case ValueFormat.OVERFLOW_TRUNCATE:
+                return "低位截断（CE 风格：取低 N 位写入，不踩邻字节）";
+            case ValueFormat.OVERFLOW_AUTO_WIDEN:
+                return "自由扩宽（金山自由模式：整数超界自动扩宽位宽，注意邻字节）";
+            case ValueFormat.OVERFLOW_STRICT:
+            default:
+                return "严格拦截（超界拒绝，安全默认）";
+        }
+    }
+
+    private int effectiveOverflowModeForWrite(boolean isXor) {
+        int m = normalizeOverflowMode(overflowMode);
+        if (isXor && m == ValueFormat.OVERFLOW_AUTO_WIDEN) {
+            return ValueFormat.OVERFLOW_CLAMP;
+        }
+        return m;
+    }
+
+    private String formatWriteParseError(String text, int type, boolean useUnsigned) {
+        if (text == null || text.trim().isEmpty()) {
+            return "请先用自绘键盘输入数值";
+        }
+        return "数值格式错误或超出" + (useUnsigned ? "无符号 " : " ") + safeTypeName(type) + " 范围";
+    }
+
+    private String formatOverflowWriteToast(
+            int origType,
+            ValueFormat.WriteParseResult res,
+            int usedOverflowMode,
+            boolean isXor,
+            String formattedVal
+    ) {
+        if (res == null) {
+            return null;
+        }
+        if (res.widened) {
+            return "已自由扩宽 " + safeTypeName(origType) + "→" + safeTypeName(res.actualType)
+                    + " 写入: " + formattedVal + "（注意邻字节已覆写）";
+        }
+        if (res.adjusted) {
+            if (usedOverflowMode == ValueFormat.OVERFLOW_TRUNCATE && res.isInt) {
+                String hexSuffix = "";
+                if (!effectiveHexMode(res.actualType)) {
+                    hexSuffix = " (" + ValueFormat.format(res.intVal, res.actualType, true) + ")";
+                }
+                return (isXor ? "已截断写入(XOR明文): " : "已截断写入: ") + formattedVal + hexSuffix;
+            }
+            return (isXor ? "已钳制写入(XOR明文): " : "已钳制写入: ") + formattedVal;
+        }
+        return null;
+    }
 
     private Double parseValueWithFeedback(String text, int type, boolean effHex) {
         if (text == null || text.trim().isEmpty()) {
@@ -14452,6 +14596,8 @@ public class Panel extends LinearLayout {
         final boolean snapPtrBound = (matchedEntry != null) && matchedEntry.pointerBound;
         final long snapPtrAddr = (matchedEntry != null) ? matchedEntry.pointerAddr : 0L;
         final long snapPtrOffset = (matchedEntry != null) ? matchedEntry.pointerOffset : 0L;
+        final boolean useUnsignedStep = unsignedMode && isUnsignedEligibleType(type);
+        final int usedOverflow = effectiveOverflowModeForWrite(effectiveXor);
 
         boolean submitted = executeSafe(ioExecutor, () -> {
             int writeRc = 0;
@@ -14459,6 +14605,8 @@ public class Panel extends LinearLayout {
             double freezeVal = 0.0;
             long freezeLongVal = 0L;
             boolean freezeIsInt = isIntType(type);
+            int writeType = type;
+            ValueFormat.WriteParseResult stepRes = null;
             boolean updatedFreeze = false;
             long effAddr = addr;
             boolean autoRelocated = false;
@@ -14511,116 +14659,71 @@ public class Panel extends LinearLayout {
                     Integer liveFrozenType = liveFrozenTypeByAddr.get(addr);
                     boolean shouldFreeze = (liveFrozenType != null && liveFrozenType == type);
                     long curRaw = Native.readRaw(effAddr, type);
+                    long stepInputRaw = effectiveXor
+                            ? RegionHelper.xorDecodeSigned(curRaw, xorKey, type)
+                            : curRaw;
                     if (freezeIsInt) {
                         deltaLabel = intDelta >= 0L ? ("+" + intDelta) : Long.toString(intDelta);
-                        int bits = intBits(type);
-                        boolean useUnsignedStep = unsignedMode && isUnsignedEligibleType(type);
-                        long curVal;
-                        if (useUnsignedStep) {
-                            long rawBits = effectiveXor
-                                    ? RegionHelper.xorDecodeSigned(curRaw, xorKey, type)
-                                    : curRaw;
-                            curVal = rawBits & RegionHelper.typeMask(type);
-                        } else {
-                            curVal = effectiveXor
-                                    ? RegionHelper.xorDecodeSigned(curRaw, xorKey, type)
-                                    : rawToSignedLong(curRaw, type);
-                        }
-                        boolean overflow = (intDelta > 0L && curVal > Long.MAX_VALUE - intDelta)
-                                || (intDelta < 0L && curVal < Long.MIN_VALUE - intDelta);
-                        if (overflow) {
-                            outOfRange = true;
-                            err = "超出 " + safeTypeName(type) + " 范围，未写入";
-                        } else {
-                            long nextVal = curVal + intDelta;
-                            long min = useUnsignedStep ? 0L : ((bits == 64) ? Long.MIN_VALUE : -(1L << (bits - 1)));
-                            long max = useUnsignedStep ? ((1L << bits) - 1L) : ((bits == 64) ? Long.MAX_VALUE : ((1L << (bits - 1)) - 1L));
-                            if (nextVal < min || nextVal > max) {
-                                outOfRange = true;
-                                err = "超出 " + (useUnsignedStep ? "无符号 " : "") + safeTypeName(type) + " 范围 (" + nextVal + ")，未写入";
-                            } else {
-                                long signedNextVal = useUnsignedStep ? signExtend(nextVal, bits) : nextVal;
-                                freezeLongVal = signedNextVal;
-                                freezeVal = (double) signedNextVal;
-                                if (shouldFreeze) {
-                                    long origTarget = hasMatchedFreezeLong ? matchedFreezeLong : (useUnsignedStep ? signExtend(curVal, bits) : curVal);
-                                    writeRc = nativeWriteAndRefreezeInt(
-                                            effAddr, type, signedNextVal, origTarget, freezeModeSnap, effectiveXor, xorKey);
-                                    updatedFreeze = (writeRc == 1);
-                                    if (autoRelocated && updatedFreeze) {
-                                        try {
-                                            Native.unfreeze(addr);
-                                        } catch (Throwable ignored) {
-                                        }
-                                    }
-                                } else if (effectiveXor) {
-                                    long encodedSigned = rawToSignedLong(RegionHelper.xorEncode(signedNextVal, xorKey, type), type);
-                                    writeRc = nativeWriteInt(effAddr, type, encodedSigned);
-                                } else {
-                                    writeRc = nativeWriteInt(effAddr, type, signedNextVal);
-                                }
-                                if (writeRc == 1) {
-                                    freshRaw = Native.readRaw(effAddr, type);
-                                    if (matchedEntry != null && !driftDetected) {
-                                        freshAnchor = readAnchorBytesOnIo(effAddr, elemSize);
-                                    }
-                                } else {
-                                    err = "步进写入失败（地址不可写或被拒）";
-                                }
-                            }
-                        }
                     } else {
                         BigDecimal bd = floatDelta != null ? floatDelta : BigDecimal.ZERO;
                         deltaLabel = (bd.signum() >= 0 ? "+" : "") + bd.toPlainString();
-                        double curD = rawToDouble(curRaw, type);
-                        if (Double.isNaN(curD) || Double.isInfinite(curD)) {
-                            outOfRange = true;
-                            err = "当前值为 NaN/无穷大，无法步进";
+                    }
+                    stepRes = ValueFormat.stepForWrite(
+                            stepInputRaw, type, intDelta, floatDelta, useUnsignedStep, usedOverflow);
+                    if (stepRes == null || !stepRes.ok) {
+                        outOfRange = true;
+                        err = freezeIsInt
+                                ? ("超出 " + (useUnsignedStep ? "无符号 " : "") + safeTypeName(type) + " 范围，未写入")
+                                : ("超出 " + safeTypeName(type) + " 范围或当前值为 NaN/无穷大，未写入");
+                    } else {
+                        writeType = stepRes.actualType;
+                        freezeIsInt = stepRes.isInt;
+                        freezeLongVal = stepRes.intVal;
+                        freezeVal = stepRes.floatVal;
+                        if (shouldFreeze) {
+                            if (stepRes.widened) {
+                                try {
+                                    Native.unfreeze(effAddr);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            if (stepRes.isInt) {
+                                long origTarget = hasMatchedFreezeLong
+                                        ? matchedFreezeLong
+                                        : rawToSignedLong(stepInputRaw, type);
+                                writeRc = nativeWriteAndRefreezeInt(
+                                        effAddr, writeType, stepRes.intVal, origTarget, freezeModeSnap, effectiveXor, xorKey);
+                            } else {
+                                double origTarget = hasMatchedFreezeDouble
+                                        ? matchedFreezeDouble
+                                        : rawToDouble(curRaw, type);
+                                writeRc = nativeWriteAndRefreezeFloat(
+                                        effAddr, writeType, stepRes.floatVal, origTarget, freezeModeSnap);
+                            }
+                            updatedFreeze = (writeRc == 1);
+                            if (autoRelocated && updatedFreeze) {
+                                try {
+                                    Native.unfreeze(addr);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        } else if (stepRes.isInt) {
+                            if (effectiveXor) {
+                                long encodedSigned = rawToSignedLong(RegionHelper.xorEncode(stepRes.intVal, xorKey, writeType), writeType);
+                                writeRc = nativeWriteInt(effAddr, writeType, encodedSigned);
+                            } else {
+                                writeRc = nativeWriteInt(effAddr, writeType, stepRes.intVal);
+                            }
                         } else {
-                            String curStr = (type == Native.T_F32)
-                                    ? Float.toString(Float.intBitsToFloat((int) (curRaw & 0xFFFFFFFFL)))
-                                    : Double.toString(curD);
-                            BigDecimal sum = new BigDecimal(curStr).add(bd);
-                            String nextStr;
-                            boolean invalidFloat;
-                            if (type == Native.T_F32) {
-                                float nextF = sum.floatValue();
-                                invalidFloat = Float.isNaN(nextF) || Float.isInfinite(nextF);
-                                nextStr = Float.toString(nextF);
-                            } else {
-                                double nextD = sum.doubleValue();
-                                invalidFloat = Double.isNaN(nextD) || Double.isInfinite(nextD);
-                                nextStr = Double.toString(nextD);
+                            writeRc = Native.write(effAddr, writeType, stepRes.floatVal);
+                        }
+                        if (writeRc == 1) {
+                            freshRaw = Native.readRaw(effAddr, writeType);
+                            if (matchedEntry != null && !driftDetected) {
+                                freshAnchor = readAnchorBytesOnIo(effAddr, typeByteSize(writeType));
                             }
-                            Double validated = invalidFloat ? null : ValueFormat.parse(nextStr, type, false);
-                            if (validated == null) {
-                                outOfRange = true;
-                                err = "超出 " + safeTypeName(type) + " 范围，未写入";
-                            } else {
-                                freezeVal = validated;
-                                if (shouldFreeze) {
-                                    double origTarget = hasMatchedFreezeDouble ? matchedFreezeDouble : curD;
-                                    writeRc = nativeWriteAndRefreezeFloat(
-                                            effAddr, type, validated, origTarget, freezeModeSnap);
-                                    updatedFreeze = (writeRc == 1);
-                                    if (autoRelocated && updatedFreeze) {
-                                        try {
-                                            Native.unfreeze(addr);
-                                        } catch (Throwable ignored) {
-                                        }
-                                    }
-                                } else {
-                                    writeRc = Native.write(effAddr, type, validated);
-                                }
-                                if (writeRc == 1) {
-                                    freshRaw = Native.readRaw(effAddr, type);
-                                    if (matchedEntry != null && !driftDetected) {
-                                        freshAnchor = readAnchorBytesOnIo(effAddr, elemSize);
-                                    }
-                                } else {
-                                    err = "步进写入失败（地址不可写或被拒）";
-                                }
-                            }
+                        } else {
+                            err = "步进写入失败（地址不可写或被拒）";
                         }
                     }
                 }
@@ -14634,6 +14737,8 @@ public class Panel extends LinearLayout {
                 final double finalFreezeVal = freezeVal;
                 final long finalFreezeLongVal = freezeLongVal;
                 final boolean finalFreezeIsInt = freezeIsInt;
+                final int finalWriteType = writeType;
+                final ValueFormat.WriteParseResult finalStepRes = stepRes;
                 final boolean finalUpdatedFreeze = updatedFreeze;
                 final long finalEffAddr = effAddr;
                 final boolean finalAutoRelocated = autoRelocated;
@@ -14654,7 +14759,11 @@ public class Panel extends LinearLayout {
                         showFeedback(finalErr);
                         return;
                     }
+                    boolean widened = (finalStepRes != null && finalStepRes.widened);
                     if (matchedEntry != null && addressEntries.contains(matchedEntry) && matchedEntry.address == addr) {
+                        if (widened) {
+                            matchedEntry.type = safeTypeName(finalWriteType);
+                        }
                         if (finalAutoRelocated) {
                             boolean effectiveRebound = finalUpdatedFreeze;
                             if (finalUpdatedFreeze && !matchedEntry.frozen) {
@@ -14662,7 +14771,7 @@ public class Panel extends LinearLayout {
                                 effectiveRebound = false;
                             }
                             applyRelocatedEntryOnMain(
-                                    matchedEntry, addr, finalEffAddr, type,
+                                    matchedEntry, addr, finalEffAddr, finalWriteType,
                                     matchedEntry.frozen, effectiveRebound,
                                     finalRaw, true, finalFreshAnchor
                             );
@@ -14670,43 +14779,80 @@ public class Panel extends LinearLayout {
                             showFeedback("检测到搬家，已自动追回并步进 " + formatCompactAddr(finalEffAddr)
                                     + " (" + formatSignedHexDelta(addr, finalEffAddr) + ")");
                         } else if (finalFreshAnchor != null && finalFreshAnchor.hasValidContext()) {
-                            if (finalUpdatedFreeze && !matchedEntry.frozen) {
-                                unfreezeOrphanAsync(finalEffAddr);
+                            if (finalUpdatedFreeze) {
+                                if (matchedEntry.frozen) {
+                                    liveFrozenTypeByAddr.put(finalEffAddr, finalWriteType);
+                                } else {
+                                    unfreezeOrphanAsync(finalEffAddr);
+                                }
                             }
                             matchedEntry.anchorPre = finalFreshAnchor.pre;
                             matchedEntry.anchorPost = finalFreshAnchor.post;
                             matchedEntry.anchorRegionStart = finalFreshAnchor.regionStart;
                             matchedEntry.anchorRegionEnd = finalFreshAnchor.regionEnd;
                             matchedEntry.anchorDrifted = false;
+                            if (widened) {
+                                renderAddressTable();
+                            }
                         } else if (finalDriftDetected) {
-                            if (finalUpdatedFreeze && !matchedEntry.frozen) {
-                                unfreezeOrphanAsync(finalEffAddr);
+                            if (finalUpdatedFreeze) {
+                                if (matchedEntry.frozen) {
+                                    liveFrozenTypeByAddr.put(finalEffAddr, finalWriteType);
+                                } else {
+                                    unfreezeOrphanAsync(finalEffAddr);
+                                }
                             }
                             matchedEntry.anchorDrifted = true;
                             renderAddressTable();
-                        } else if (finalUpdatedFreeze && !matchedEntry.frozen) {
-                            unfreezeOrphanAsync(finalEffAddr);
+                        } else if (finalUpdatedFreeze) {
+                            if (matchedEntry.frozen) {
+                                liveFrozenTypeByAddr.put(finalEffAddr, finalWriteType);
+                            } else {
+                                unfreezeOrphanAsync(finalEffAddr);
+                            }
+                            if (widened) {
+                                renderAddressTable();
+                            }
+                        } else if (widened) {
+                            renderAddressTable();
                         }
                     } else if (finalUpdatedFreeze) {
                         unfreezeOrphanAsync(finalEffAddr);
                     }
                     long displayRaw = effectiveXor
-                            ? RegionHelper.xorDecodeSigned(finalRaw, xorKey, type)
+                            ? RegionHelper.xorDecodeSigned(finalRaw, xorKey, finalWriteType)
                             : finalRaw;
-                    String formatted = formatRawForDisplay(displayRaw, type, effHex);
+                    String formatted = formatRawForDisplay(displayRaw, finalWriteType, effectiveHexMode(finalWriteType));
                     if (gen == scanGeneration) {
-                        updateSearchRowInPlace(finalEffAddr, type, finalRaw, formatted, resultPosition);
+                        if (widened && resultPosition >= 0) {
+                            int pIdx = resultPosition / PAGE_SIZE;
+                            int pOff = resultPosition % PAGE_SIZE;
+                            ResultPage pg = pageCache.get(pIdx);
+                            if (pg != null && pg.types != null && pOff >= 0 && pOff < pg.types.length
+                                    && pg.addrs != null && pOff < pg.addrs.length && pg.addrs[pOff] == finalEffAddr) {
+                                pg.types[pOff] = finalWriteType;
+                            }
+                        }
+                        updateSearchRowInPlace(finalEffAddr, finalWriteType, finalRaw, formatted, resultPosition);
+                        if (widened && resultAdapter != null) {
+                            resultAdapter.notifyDataSetChanged();
+                        }
                     }
-                    updateAddressRowInPlace(finalEffAddr, type, finalRaw, formatted,
+                    updateAddressRowInPlace(finalEffAddr, type, finalWriteType, finalRaw, formatted,
                             finalUpdatedFreeze, finalFreezeVal, finalFreezeLongVal, finalFreezeIsInt);
                     // Sync inline edit banner if this address is currently open for editing
                     if (inputTarget == InputTarget.RESULT_VALUE && editingResultAddress == finalEffAddr) {
+                        editingResultType = finalWriteType;
                         editingResultOldDisplay = formatted;
                         refreshInputDisplay();
                     }
+                    String ovToast = formatOverflowWriteToast(type, finalStepRes, usedOverflow, effectiveXor, formatted);
+                    if (ovToast != null) {
+                        showFeedback(ovToast);
+                    }
                     setStatusText("步进 " + formatAddr(finalEffAddr) + " (" + finalDelta + ") = " + formatted);
                     Log.i(Boot.TAG, "[ui] step addr=" + formatAddr(finalEffAddr)
-                            + " type=" + safeTypeName(type)
+                            + " type=" + safeTypeName(finalWriteType)
                             + " delta=" + finalDelta
                             + " val=" + formatted + " rc=1");
 
@@ -14715,7 +14861,7 @@ public class Panel extends LinearLayout {
                             && next.sessionGen == stepSessionGen
                             && !scanning
                             && !isAddrProbing(finalEffAddr)) {
-                        enqueueOrDispatchStep(finalEffAddr, next.type, next.resultPosition,
+                        enqueueOrDispatchStep(finalEffAddr, widened ? finalWriteType : next.type, next.resultPosition,
                                 next.xorActive, next.xorKey,
                                 next.sessionGen, next.intDelta, next.floatDelta);
                     }
@@ -14784,7 +14930,8 @@ public class Panel extends LinearLayout {
 
     private void updateAddressRowInPlace(
             long addr,
-            int type,
+            int origType,
+            int actualType,
             long freshRaw,
             String formatted,
             boolean updateFreezeVal,
@@ -14793,18 +14940,25 @@ public class Panel extends LinearLayout {
             boolean freezeIsInt
     ) {
         boolean matchedAny = false;
+        boolean typeChanged = false;
         Map<Long, String> formattedByAddr = null;
         for (int i = 0; i < addressEntries.size(); i++) {
             AddressEntry e = addressEntries.get(i);
-            if (e.address == addr && typeCodeFromName(e.type) == type) {
+            int curType = typeCodeFromName(e.type);
+            if (e.address == addr && (curType == origType || curType == actualType)) {
+                if (actualType != curType) {
+                    e.type = safeTypeName(actualType);
+                    typeChanged = true;
+                }
                 e.rawValue = freshRaw;
                 e.hasRawValue = true;
                 e.mapped = true;
-                e.value = formatEntryRawForDisplay(e, freshRaw, type);
+                e.value = formatEntryRawForDisplay(e, freshRaw, actualType);
                 if (updateFreezeVal && e.frozen) {
                     e.freezeValue = freezeVal;
                     e.freezeLongValue = freezeLongVal;
                     e.freezeIsInt = freezeIsInt;
+                    liveFrozenTypeByAddr.put(addr, actualType);
                 }
                 if (formattedByAddr == null) {
                     formattedByAddr = new HashMap<>(4);
@@ -14813,14 +14967,16 @@ public class Panel extends LinearLayout {
                 matchedAny = true;
             }
         }
-        if (matchedAny && addressListView != null && formattedByAddr != null) {
+        if (typeChanged) {
+            renderAddressTable();
+        } else if (matchedAny && addressListView != null && formattedByAddr != null) {
             int childCount = addressListView.getChildCount();
             for (int i = 0; i < childCount; i++) {
                 View child = addressListView.getChildAt(i);
                 Object tag = child != null ? child.getTag() : null;
                 if (tag instanceof AddressTableAdapter.AddressViewHolder) {
                     AddressTableAdapter.AddressViewHolder h = (AddressTableAdapter.AddressViewHolder) tag;
-                    if (h.boundValid && h.boundAddr == addr && h.boundTypeCode == type) {
+                    if (h.boundValid && h.boundAddr == addr && h.boundTypeCode == actualType) {
                         String val = formattedByAddr.get(addr);
                         h.valBtn.setText(val != null ? val : formatted);
                     }

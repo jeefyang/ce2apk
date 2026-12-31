@@ -14,6 +14,12 @@ if (!appVersionNameValue) {
     throw new GradleException("CHANGELOG.json 缺少 version 字段：${changelogFile}")
 }
 
+// 仓库内置测试签名密钥（与 PC 侧 tools/m0 同一把 key）。
+// 既用于对本 App 自身签名，也会在构建期复制进 assets/payload/ce2apk.jks，
+// 供 App 内 Patcher 给目标 APK 签名——始终与 tools/m0/ce2apk.jks 同源，
+// 且不污染源码树（落在 build/generated/ 下）。
+def bundledKeystore = rootProject.file('../../tools/m0/ce2apk.jks')
+
 android {
     namespace = 'com.ce2apk.patcher'
     compileSdk = 35
@@ -21,7 +27,10 @@ android {
 
     defaultConfig {
         applicationId = 'com.ce2apk.patcher'
-        minSdk = 24
+        // 26：apksig 8.7.3 的 V1 签名/验签内部无条件用了 java.util.Base64（API 26 新增），
+        // 装到 API 24/25 上会在签名那一步 NoClassDefFoundError。
+        // 注意：这只是 Patcher App 自己的运行门槛，被注入的目标 APK 依旧支持 minSdk >= 21。
+        minSdk = 26
         targetSdk = 35
         versionCode = appVersionCodeValue
         versionName = appVersionNameValue
@@ -30,7 +39,7 @@ android {
     sourceSets {
         main {
             java.srcDirs += '../../core/src'
-            assets.srcDirs += ['build/generated/changelogAssets']
+            assets.srcDirs += ['build/generated/changelogAssets', 'build/generated/keystoreAssets']
         }
     }
 
@@ -51,7 +60,7 @@ android {
         ce2apk {
             // 仓库内置测试签名（与 PC 侧 tools/m0 共用同一把 key）：
             // 本地构建与 GitHub Actions 构建签名一致，在线更新下载的 APK 才能直接覆盖安装。
-            storeFile rootProject.file('../../tools/m0/ce2apk.jks')
+            storeFile bundledKeystore
             storePassword 'android'
             keyAlias 'ce2apk'
             keyPassword 'android'
@@ -79,6 +88,8 @@ dependencies {
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
     compileOnly 'androidx.annotation:annotation:1.3.0'
+    // APK 签名（com.android.apksig）：与 AGP 8.7.3 同源，纯 Java，无需 external process。
+    implementation 'com.android.tools.build:apksig:8.7.3'
 }
 
 tasks.register('syncChangelog', Copy) {
@@ -87,4 +98,16 @@ tasks.register('syncChangelog', Copy) {
     into layout.buildDirectory.dir('generated/changelogAssets')
 }
 
-tasks.named('preBuild').configure { dependsOn 'syncChangelog' }
+// 把仓库内置签名密钥复制成 APK asset：assets/payload/ce2apk.jks
+// 只落在 build/generated/ 下，源码树不出现二进制副本，且永远跟 tools/m0/ce2apk.jks 保持一致。
+tasks.register('syncKeystore', Copy) {
+    doFirst {
+        if (!bundledKeystore.isFile()) {
+            throw new GradleException("缺少内置签名密钥：${bundledKeystore}")
+        }
+    }
+    from bundledKeystore
+    into layout.buildDirectory.dir('generated/keystoreAssets/payload')
+}
+
+tasks.named('preBuild').configure { dependsOn 'syncChangelog', 'syncKeystore' }

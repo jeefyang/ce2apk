@@ -1,6 +1,7 @@
 package com.ce2apk.core;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Locale;
 
 /**
@@ -8,10 +9,53 @@ import java.util.Locale;
  * 规则：
  *   - 全局一个 hex 开关（0x）：显示与输入都按它走
  *   - f32 / f64 强制十进制（hex 开关对浮点无效）
- *   - 整数支持十进制与十六进制解析；越界返回 null
+ *   - 整数支持十进制与十六进制解析；越界返回 null（或按 OVERFLOW_* 策略处理）
  */
 public final class ValueFormat {
     private ValueFormat() {}
+
+    /** 写入越界处理模式：严格拦截（默认） */
+    public static final int OVERFLOW_STRICT = 0;
+    /** 写入越界处理模式：钳制到目标类型范围边界（金山安全版） */
+    public static final int OVERFLOW_CLAMP = 1;
+    /** 写入越界处理模式：低位截断 val & mask（CE 风格） */
+    public static final int OVERFLOW_TRUNCATE = 2;
+    /** 写入越界处理模式：自动扩宽位宽（金山自由模式，i8 -> i16 -> i32 -> i64） */
+    public static final int OVERFLOW_AUTO_WIDEN = 3;
+
+    /** 写入/步进解析结果（纯 Java，API 21+ 兼容） */
+    public static final class WriteParseResult {
+        public final boolean ok;
+        public final boolean adjusted;
+        public final boolean isInt;
+        public final long intVal;
+        public final double floatVal;
+        public final int actualType;
+        public final boolean widened;
+
+        private WriteParseResult(boolean ok, boolean adjusted, boolean isInt,
+                                 long intVal, double floatVal, int actualType, boolean widened) {
+            this.ok = ok;
+            this.adjusted = adjusted;
+            this.isInt = isInt;
+            this.intVal = intVal;
+            this.floatVal = floatVal;
+            this.actualType = actualType;
+            this.widened = widened;
+        }
+
+        private static WriteParseResult fail(boolean isInt, int type) {
+            return new WriteParseResult(false, false, isInt, 0L, 0.0, type, false);
+        }
+
+        private static WriteParseResult okInt(long intVal, boolean adjusted, int actualType, boolean widened) {
+            return new WriteParseResult(true, adjusted, true, intVal, (double) intVal, actualType, widened);
+        }
+
+        private static WriteParseResult okFloat(double floatVal, boolean adjusted, int type) {
+            return new WriteParseResult(true, adjusted, false, 0L, floatVal, type, false);
+        }
+    }
 
     /** 类型显示名，下标即 Native.T_*（0..5） */
     private static final String[] NAMES = {"i8", "i16", "i32", "i64", "f32", "f64"};
@@ -50,6 +94,45 @@ public final class ValueFormat {
         long signBit = 1L << (bits - 1);
         if ((v & signBit) != 0) v |= ~m;
         return v;
+    }
+
+    private static int normalizeOverflowMode(int overflowMode) {
+        if (overflowMode == OVERFLOW_CLAMP
+                || overflowMode == OVERFLOW_TRUNCATE
+                || overflowMode == OVERFLOW_AUTO_WIDEN) {
+            return overflowMode;
+        }
+        return OVERFLOW_STRICT;
+    }
+
+    private static BigInteger unsignedMax(int bits) {
+        return BigInteger.ONE.shiftLeft(bits).subtract(BigInteger.ONE);
+    }
+
+    private static BigInteger signedMin(int bits) {
+        return BigInteger.ONE.shiftLeft(bits - 1).negate();
+    }
+
+    private static BigInteger signedMax(int bits) {
+        return BigInteger.ONE.shiftLeft(bits - 1).subtract(BigInteger.ONE);
+    }
+
+    private static WriteParseResult applyIntOverflow(BigInteger val, int type, int bits,
+                                                     BigInteger lo, BigInteger hi, int mode) {
+        boolean inRange = val.compareTo(lo) >= 0 && val.compareTo(hi) <= 0;
+        if (mode == OVERFLOW_STRICT) {
+            if (!inRange) return WriteParseResult.fail(true, type);
+            return WriteParseResult.okInt(signExtend(val.longValue(), bits), false, type, false);
+        }
+        if (mode == OVERFLOW_CLAMP) {
+            BigInteger clamped = val;
+            if (clamped.compareTo(lo) < 0) clamped = lo;
+            else if (clamped.compareTo(hi) > 0) clamped = hi;
+            return WriteParseResult.okInt(signExtend(clamped.longValue(), bits), !inRange, type, false);
+        }
+        // OVERFLOW_TRUNCATE：低位截断（val & mask）后再按目标类型符号扩展
+        long truncated = signExtend(val.longValue() & mask(bits), bits);
+        return WriteParseResult.okInt(truncated, !inRange, type, false);
     }
 
     /** 把原始位模式格式化成界面显示串（hexMode=true 且是整数类型时带 0x 前缀） */
@@ -236,6 +319,178 @@ public final class ValueFormat {
             acc = acc * 10L + d;
         }
         return Long.valueOf(acc);
+    }
+
+    /**
+     * 按写入越界处理策略（STRICT / CLAMP / TRUNCATE / AUTO_WIDEN）解析用户输入。
+     * 任何模式下，空串、非法字符、NaN/Infinity、+ 前缀、整数带小数点一律返回 ok=false。
+     */
+    public static WriteParseResult parseForWrite(String text, int type, boolean hexMode,
+                                                 boolean unsignedMode, int overflowMode) {
+        checkType(type);
+        int mode = normalizeOverflowMode(overflowMode);
+        boolean flt = isFloat(type);
+        if (text == null) return WriteParseResult.fail(!flt, type);
+        String s = text.trim();
+        if (s.isEmpty()) return WriteParseResult.fail(!flt, type);
+
+        if (flt) {
+            if (!FLOAT_RE.matcher(s).matches()) return WriteParseResult.fail(false, type);
+            boolean neg = s.startsWith("-");
+            if (type == Native.T_F32) {
+                float f;
+                try {
+                    f = Float.parseFloat(s);
+                } catch (NumberFormatException e) {
+                    return WriteParseResult.fail(false, type);
+                }
+                if (Float.isNaN(f)) return WriteParseResult.fail(false, type);
+                if (Float.isInfinite(f)) {
+                    if (mode == OVERFLOW_STRICT) return WriteParseResult.fail(false, type);
+                    return WriteParseResult.okFloat(
+                            neg ? (double) -Float.MAX_VALUE : (double) Float.MAX_VALUE, true, type);
+                }
+                return WriteParseResult.okFloat((double) f, false, type);
+            }
+            double d;
+            try {
+                d = Double.parseDouble(s);
+            } catch (NumberFormatException e) {
+                return WriteParseResult.fail(false, type);
+            }
+            if (Double.isNaN(d)) return WriteParseResult.fail(false, type);
+            if (Double.isInfinite(d)) {
+                if (mode == OVERFLOW_STRICT) return WriteParseResult.fail(false, type);
+                return WriteParseResult.okFloat(neg ? -Double.MAX_VALUE : Double.MAX_VALUE, true, type);
+            }
+            return WriteParseResult.okFloat(d, false, type);
+        }
+
+        if (mode == OVERFLOW_STRICT) {
+            Long v = unsignedMode
+                    ? parseUnsignedIntToSignedLong(s, type, hexMode)
+                    : parseLong(s, type, hexMode);
+            return v == null
+                    ? WriteParseResult.fail(true, type)
+                    : WriteParseResult.okInt(v.longValue(), false, type, false);
+        }
+
+        if (mode == OVERFLOW_AUTO_WIDEN) {
+            for (int cand = type; cand <= Native.T_I64; cand++) {
+                Long v = unsignedMode
+                        ? parseUnsignedIntToSignedLong(s, cand, hexMode)
+                        : parseLong(s, cand, hexMode);
+                if (v != null) {
+                    boolean widened = cand != type;
+                    return WriteParseResult.okInt(v.longValue(), widened, cand, widened);
+                }
+            }
+            return WriteParseResult.fail(true, type);
+        }
+
+        if (s.startsWith("+")) return WriteParseResult.fail(true, type);
+        boolean neg = s.startsWith("-");
+        String body = neg ? s.substring(1) : s;
+        if (body.isEmpty()) return WriteParseResult.fail(true, type);
+
+        boolean prefix = body.startsWith("0x") || body.startsWith("0X");
+        if (prefix) body = body.substring(2);
+        if (body.isEmpty()) return WriteParseResult.fail(true, type);
+
+        boolean hex = prefix || hexMode;
+        if (hex) {
+            if (!HEX_DIGITS_RE.matcher(body).matches()) return WriteParseResult.fail(true, type);
+        } else {
+            if (!DEC_INT_RE.matcher(body).matches()) return WriteParseResult.fail(true, type);
+        }
+
+        BigInteger mag = new BigInteger(body, hex ? 16 : 10);
+        BigInteger bi = neg ? mag.negate() : mag;
+        int bits = intBits(type);
+        BigInteger lo;
+        BigInteger hi;
+        if (unsignedMode) {
+            lo = BigInteger.ZERO;
+            hi = unsignedMax(bits);
+        } else if (!hex) {
+            lo = signedMin(bits);
+            hi = signedMax(bits);
+        } else if (!neg) {
+            lo = BigInteger.ZERO;
+            hi = unsignedMax(bits);
+        } else {
+            lo = signedMin(bits);
+            hi = BigInteger.ZERO;
+        }
+        return applyIntOverflow(bi, type, bits, lo, hi, mode);
+    }
+
+    /**
+     * 按写入越界处理策略对当前原始位模式执行步进运算（整数加 intDelta，浮点精确 BigDecimal 加 floatDelta）。
+     */
+    public static WriteParseResult stepForWrite(long curRaw, int type, long intDelta, BigDecimal floatDelta,
+                                                boolean unsignedMode, int overflowMode) {
+        checkType(type);
+        int mode = normalizeOverflowMode(overflowMode);
+        if (isFloat(type)) {
+            if (floatDelta == null) return WriteParseResult.fail(false, type);
+            if (type == Native.T_F32) {
+                float curF = Float.intBitsToFloat((int) (curRaw & 0xFFFFFFFFL));
+                if (Float.isNaN(curF) || Float.isInfinite(curF)) return WriteParseResult.fail(false, type);
+                BigDecimal sum = new BigDecimal(Float.toString(curF)).add(floatDelta);
+                float nextF = sum.floatValue();
+                if (Float.isNaN(nextF)) return WriteParseResult.fail(false, type);
+                if (Float.isInfinite(nextF)) {
+                    if (mode == OVERFLOW_STRICT) return WriteParseResult.fail(false, type);
+                    float clamped = sum.signum() < 0 ? -Float.MAX_VALUE : Float.MAX_VALUE;
+                    return WriteParseResult.okFloat((double) clamped, true, type);
+                }
+                return WriteParseResult.okFloat((double) nextF, false, type);
+            }
+            double curD = Double.longBitsToDouble(curRaw);
+            if (Double.isNaN(curD) || Double.isInfinite(curD)) return WriteParseResult.fail(false, type);
+            BigDecimal sum = BigDecimal.valueOf(curD).add(floatDelta);
+            double nextD = sum.doubleValue();
+            if (Double.isNaN(nextD)) return WriteParseResult.fail(false, type);
+            if (Double.isInfinite(nextD)) {
+                if (mode == OVERFLOW_STRICT) return WriteParseResult.fail(false, type);
+                double clamped = sum.signum() < 0 ? -Double.MAX_VALUE : Double.MAX_VALUE;
+                return WriteParseResult.okFloat(clamped, true, type);
+            }
+            return WriteParseResult.okFloat(nextD, false, type);
+        }
+
+        int bits = intBits(type);
+        BigInteger cur;
+        if (unsignedMode) {
+            if (bits < 64) {
+                cur = BigInteger.valueOf(curRaw & mask(bits));
+            } else {
+                cur = curRaw >= 0L
+                        ? BigInteger.valueOf(curRaw)
+                        : BigInteger.valueOf(curRaw).add(BigInteger.ONE.shiftLeft(64));
+            }
+        } else {
+            cur = BigInteger.valueOf(signExtend(curRaw, bits));
+        }
+        BigInteger next = cur.add(BigInteger.valueOf(intDelta));
+
+        if (mode == OVERFLOW_AUTO_WIDEN) {
+            for (int cand = type; cand <= Native.T_I64; cand++) {
+                int cBits = intBits(cand);
+                BigInteger cLo = unsignedMode ? BigInteger.ZERO : signedMin(cBits);
+                BigInteger cHi = unsignedMode ? unsignedMax(cBits) : signedMax(cBits);
+                if (next.compareTo(cLo) >= 0 && next.compareTo(cHi) <= 0) {
+                    boolean widened = cand != type;
+                    return WriteParseResult.okInt(signExtend(next.longValue(), cBits), widened, cand, widened);
+                }
+            }
+            return WriteParseResult.fail(true, type);
+        }
+
+        BigInteger lo = unsignedMode ? BigInteger.ZERO : signedMin(bits);
+        BigInteger hi = unsignedMode ? unsignedMax(bits) : signedMax(bits);
+        return applyIntOverflow(next, type, bits, lo, hi, mode);
     }
 
     /**

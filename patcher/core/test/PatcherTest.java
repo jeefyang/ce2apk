@@ -27,7 +27,7 @@ public class PatcherTest {
         }
     }
 
-    static void variant(File source, File dest, boolean split, boolean preview) throws IOException {
+    static void variant(File source, File dest, boolean split, boolean preview, int sdkVal) throws IOException {
         try (ZipFile zip = new ZipFile(source);
              ZipOutputStream out = new ZipOutputStream(new FileOutputStream(dest))) {
             byte[] xml = read(zip, zip.getEntry(MANIFEST));
@@ -45,7 +45,7 @@ public class PatcherTest {
                     if (Axml.u32(xml, pos + 4) != key) continue;
                     if (split) Axml.put32(xml, pos + 4, replacement);
                     if (preview) xml[pos + 15] = 3;
-                    Axml.put32(xml, pos + 16, preview ? replacement : split ? -1 : 23);
+                    Axml.put32(xml, pos + 16, preview ? replacement : split ? -1 : sdkVal);
                     changed = true;
                 }
             }
@@ -68,6 +68,43 @@ public class PatcherTest {
                 out.putNextEntry(new ZipEntry(name));
                 if (!name.endsWith("/")) out.write(new byte[64]);
             }
+        }
+    }
+
+    static void makeFinalAppApk(File source, File dest, String appClassName) throws IOException {
+        try (ZipFile zip = new ZipFile(source);
+             ZipOutputStream out = new ZipOutputStream(new FileOutputStream(dest))) {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            boolean marked = false;
+            String targetDesc = "L" + appClassName.replace('.', '/') + ";";
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                byte[] bytes = read(zip, e);
+                if ("classes.dex".equals(e.getName())) {
+                    int cnt = Axml.u32(bytes, 96);
+                    int off = Axml.u32(bytes, 100);
+                    for (int i = 0; i < cnt; i++, off += 32) {
+                        int typeIdx = Axml.u32(bytes, off);
+                        int strIdx = Axml.u32(bytes, Axml.u32(bytes, 68) + 4 * typeIdx);
+                        int p = Axml.u32(bytes, Axml.u32(bytes, 60) + 4 * strIdx);
+                        while (bytes[p++] < 0) {}
+                        int end = p;
+                        while (bytes[end] != 0) end++;
+                        String desc = new String(bytes, p, end - p, "UTF-8");
+                        if (targetDesc.equals(desc)) {
+                            int flags = Axml.u32(bytes, off + 4);
+                            Axml.put32(bytes, off + 4, flags | Dex.ACC_FINAL);
+                            DynBootDex.updateChecksums(bytes);
+                            marked = true;
+                        }
+                    }
+                }
+                ZipEntry copy = new ZipEntry(e.getName());
+                out.putNextEntry(copy);
+                out.write(bytes);
+                out.closeEntry();
+            }
+            check(marked, "mark final " + appClassName);
         }
     }
 
@@ -175,20 +212,35 @@ public class PatcherTest {
     public static void main(String[] args) throws Exception {
         File hello = fixture("hello"), custom = fixture("custom"), hermit = fixture("hermit-27.2.0");
         File dex = new File("tools/m0/build/payload.dex");
+        File precompiledCustomDex = new File(args[0], "classes.dex");
         File so = new File("payload/native/out/libscan-x86_64.so");
+        List<File> allSos = Arrays.asList(
+                new File("payload/native/out/libscan-arm64-v8a.so"),
+                new File("payload/native/out/libscan-armeabi-v7a.so"),
+                new File("payload/native/out/libscan-x86.so"),
+                new File("payload/native/out/libscan-x86_64.so")
+        );
         File temp = new File(args[0], "test.apk"), failed = new File(args[0], "failed.apk");
         regression(hello, temp, failed, dex, so);
+
         Patcher.Inspect h = Patcher.inspect(hello), c = Patcher.inspect(custom), f = Patcher.inspect(hermit);
         check(h.injectable, h.code);
         check(OK.equals(h.code), "hello");
         check(h.appName == null, "default");
+        check(!h.finalApplication, "hello non-final");
         check(h.minSdk == 24, "sdk");
         check("com.ce2apk.hello".equals(h.packageName), "package");
         check(h.abis.length == 0, "abis");
+
         check(c.injectable, c.code);
         check("com.ce2apk.custom.MyApp".equals(c.appName), "relative");
-        check(!f.injectable, "hermit");
-        check(ERR_FINAL_CLASS.equals(f.code), f.code);
+        check(!c.finalApplication, "custom non-final");
+
+        // final Application is now allowed and flagged with finalApplication=true.
+        check(f.injectable, "hermit injectable");
+        check(OK.equals(f.code), f.code);
+        check(f.finalApplication, "hermit finalApplication");
+
         check(ERR_NOT_APK.equals(Patcher.inspect(so).code), "nonzip");
         sample(temp, null);
         check(ERR_NO_MANIFEST.equals(Patcher.inspect(temp).code), "manifest");
@@ -230,12 +282,18 @@ public class PatcherTest {
             sample(temp, xml);
             check(ERR_AXML_UNSUPPORTED.equals(Patcher.inspect(temp).code), "styles");
         }
-        variant(hello, temp, false, true);
+
+        // minSdk boundary: 20 rejected, 21 accepted, preview rejected, split rejected.
+        variant(hello, temp, false, true, 23);
         check(ERR_AXML_UNSUPPORTED.equals(Patcher.inspect(temp).code), "preview SDK");
-        variant(hello, temp, false, false);
-        check(ERR_MIN_SDK_TOO_LOW.equals(Patcher.inspect(temp).code), "minSdk");
-        variant(hello, temp, true, false);
+        variant(hello, temp, false, false, 20);
+        check(ERR_MIN_SDK_TOO_LOW.equals(Patcher.inspect(temp).code), "minSdk 20 rejected");
+        variant(hello, temp, false, false, 21);
+        check(OK.equals(Patcher.inspect(temp).code) && Patcher.inspect(temp).minSdk == 21, "minSdk 21 accepted");
+        variant(hello, temp, true, false, 23);
         check(ERR_SPLIT.equals(Patcher.inspect(temp).code), "split");
+
+        // Missing keystore -> ERR_SIGN_FAILED and cleanup.
         String old = System.setProperty("ce2apk.keystore", failed.getPath());
         try {
             check(ERR_SIGN_FAILED.equals(Patcher.patch(hello, failed, dex, so, null).code), "missing key");
@@ -244,18 +302,23 @@ public class PatcherTest {
             if (old == null) System.clearProperty("ce2apk.keystore");
             else System.setProperty("ce2apk.keystore", old);
         }
-        check(ERR_FINAL_CLASS.equals(Patcher.patch(hermit, failed, dex, so, null).code), "reject final");
-        check(ERR_NO_PAYLOAD.equals(Patcher.patch(custom, failed, dex, so, null).code), "wrong superclass");
+
+        // Wrong precompiled payload superclass (Boot extends MyApp used on hello.apk -> rejected).
+        check(ERR_NO_PAYLOAD.equals(Patcher.patch(hello, failed, precompiledCustomDex, so, null).code), "wrong superclass");
         check(!failed.exists(), "cleanup");
-        for (String abi : new String[]{"arm64-v8a", "armeabi-v7a", "x86_64"}) {
+
+        // Verify ELF ABI detection for all 4 ABIs (including x86).
+        for (String abi : new String[]{"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}) {
             byte[] elf = Files.readAllBytes(Paths.get("payload/native/out/libscan-" + abi + ".so"));
             check(library(elf).equals("lib/" + abi + "/libutil.so"), abi);
         }
+
+        // 1) Default Application (hello.apk) + legacy precompiled custom.apk.
         for (File input : new File[]{hello, custom}) {
             boolean dyn = input == custom;
             File output = new File(args[1], dyn ? "custom-out.apk" : "out.apk");
             List<Integer> steps = new ArrayList<>();
-            Patcher.PatchResult r = Patcher.patch(input, output, dyn ? new File(args[0], "classes.dex") : dex,
+            Patcher.PatchResult r = Patcher.patch(input, output, dyn ? precompiledCustomDex : dex,
                 so, (n, total, label) -> {
                     check(total == 7 && !label.isEmpty(), label);
                     steps.add(n);
@@ -263,7 +326,9 @@ public class PatcherTest {
             check(r.ok, r.code);
             check(output.equals(r.outApk), "path");
             check(steps.equals(Arrays.asList(1,2,3,4,5,6,7)), "progress");
-            check(Patcher.BOOT.equals(Patcher.inspect(output).appName), "manifest Boot");
+            Patcher.Inspect after = Patcher.inspect(output);
+            check(Patcher.BOOT.equals(after.appName), "manifest Boot");
+            check(!after.injectable, "reject double inject Boot");
             try (ZipFile zip = new ZipFile(output)) {
                 check(zip.getEntry("classes.dex") != null, "original");
                 Dex boot = Dex.find(read(zip, zip.getEntry("classes2.dex")), Patcher.BOOT);
@@ -272,6 +337,114 @@ public class PatcherTest {
                 check(zip.getEntry("lib/x86_64/libutil.so").getMethod() == ZipEntry.STORED, "stored");
             }
         }
+
+        // 2) Custom Application (custom.apk) with STATIC payload.dex (no javac/d8 -> auto DynBoot DEX!).
+        File customDynOut = new File(args[1], "custom-dyn-out.apk");
+        Patcher.PatchResult dynRes = Patcher.patch(custom, customDynOut, dex, so, null);
+        check(dynRes.ok, "custom dynBoot: " + dynRes.code);
+        Patcher.Inspect dynAfter = Patcher.inspect(customDynOut);
+        check(Patcher.DYN_BOOT.equals(dynAfter.appName), "manifest DynBoot");
+        check(!dynAfter.injectable, "reject double inject DynBoot");
+        try (ZipFile zip = new ZipFile(customDynOut)) {
+            check(zip.getEntry("classes.dex") != null, "dyn original dex");
+            Dex boot = Dex.find(read(zip, zip.getEntry("classes2.dex")), Patcher.BOOT);
+            check(boot != null && "Landroid/app/Application;".equals(boot.parent), "dyn Boot in classes2");
+            Dex dynBoot = Dex.find(read(zip, zip.getEntry("classes3.dex")), Patcher.DYN_BOOT);
+            check(dynBoot != null && "Lcom/ce2apk/custom/MyApp;".equals(dynBoot.parent), "dyn DynBoot in classes3");
+        }
+
+        // 3) Final custom Application (synthesized final MyApp APK) -> auto definal + DynBoot + sign!
+        File finalCustomIn = new File(args[0], "final-custom.apk");
+        makeFinalAppApk(custom, finalCustomIn, "com.ce2apk.custom.MyApp");
+        Patcher.Inspect finInspect = Patcher.inspect(finalCustomIn);
+        check(finInspect.injectable && finInspect.finalApplication, "final custom inspect");
+        File finalOut = new File(args[1], "final-out.apk");
+        Patcher.PatchResult finRes = Patcher.patch(finalCustomIn, finalOut, dex, so, null);
+        check(finRes.ok, "final custom patch: " + finRes.code);
+        try (ZipFile zip = new ZipFile(finalOut)) {
+            Dex origApp = Dex.find(read(zip, zip.getEntry("classes.dex")), "com.ce2apk.custom.MyApp");
+            check(origApp != null && (origApp.flags & Dex.ACC_FINAL) == 0, "MyApp definalized");
+            Dex dynBoot = Dex.find(read(zip, zip.getEntry("classes3.dex")), Patcher.DYN_BOOT);
+            check(dynBoot != null && "Lcom/ce2apk/custom/MyApp;".equals(dynBoot.parent), "final DynBoot parent");
+        }
+
+        // 4) Real production final Application APK (hermit-27.2.0.apk):
+        //    verify class AND onCreate()V are final before patch, and BOTH cleared after patch!
+        try (ZipFile z = new ZipFile(hermit)) {
+            Dex beforeHermit = Dex.find(read(z, z.getEntry("classes.dex")), f.appName);
+            check(beforeHermit != null && (beforeHermit.flags & Dex.ACC_FINAL) != 0, "hermit class final before");
+            check(beforeHermit.finalOnCreate, "hermit onCreate()V final before");
+        }
+        File hermitOut = new File(args[1], "hermit-out.apk");
+        Patcher.PatchResult hermitRes = Patcher.patch(hermit, hermitOut, dex, allSos, null, null);
+        check(hermitRes.ok, "hermit patch: " + hermitRes.code);
+        check(Patcher.DYN_BOOT.equals(Patcher.inspect(hermitOut).appName), "hermit DynBoot");
+        try (ZipFile z = new ZipFile(hermitOut)) {
+            Dex afterHermit = Dex.find(read(z, z.getEntry("classes.dex")), f.appName);
+            check(afterHermit != null && (afterHermit.flags & Dex.ACC_FINAL) == 0, "hermit class definalized");
+            check(!afterHermit.finalOnCreate && !afterHermit.finalAttachBase, "hermit methods definalized");
+        }
+
+        // 4b) Non-.so STORED entry alignment must use 4-byte alignment (extra <= 9 bytes), not 4096 bytes.
+        File storedAssetIn = new File(args[0], "stored-asset.apk");
+        try (ZipFile z = new ZipFile(hello);
+             ZipOutputStream out = new ZipOutputStream(new FileOutputStream(storedAssetIn))) {
+            for (String key : new String[]{MANIFEST, "classes.dex"}) {
+                out.putNextEntry(new ZipEntry(key));
+                out.write(read(z, z.getEntry(key)));
+                out.closeEntry();
+            }
+            byte[] resData = new byte[128];
+            CRC32 crc = new CRC32();
+            crc.update(resData);
+            ZipEntry storedRes = new ZipEntry("resources.arsc");
+            storedRes.setMethod(ZipEntry.STORED);
+            storedRes.setSize(resData.length);
+            storedRes.setCrc(crc.getValue());
+            out.putNextEntry(storedRes);
+            out.write(resData);
+            out.closeEntry();
+        }
+        File storedAssetOut = new File(args[0], "stored-asset-out.apk");
+        Patcher.PatchResult storedRes = Patcher.patch(storedAssetIn, storedAssetOut, dex, so, null);
+        check(storedRes.ok, "stored non-so patch: " + storedRes.code);
+        try (ZipFile z = new ZipFile(storedAssetOut)) {
+            ZipEntry resEntry = z.getEntry("resources.arsc");
+            check(resEntry != null && resEntry.getMethod() == ZipEntry.STORED, "resources.arsc still STORED");
+            int extraLen = resEntry.getExtra() == null ? 0 : resEntry.getExtra().length;
+            check(extraLen <= 9, "non-so STORED extra <= 9 bytes, got " + extraLen);
+        }
+
+        // 5) 4-ABI APK (including x86) -> inject all 4 libs, all STORED & 16 KiB aligned!
+        File multiAbiIn = new File(args[0], "multiabi.apk");
+        withExtra(hello, multiAbiIn,
+                "lib/arm64-v8a/libgame.so", "lib/armeabi-v7a/libgame.so",
+                "lib/x86/libgame.so", "lib/x86_64/libgame.so");
+        Patcher.Inspect mInspect = Patcher.inspect(multiAbiIn, allSos);
+        check(mInspect.injectable && mInspect.abis.length == 4, "4-ABI inspect");
+        File multiAbiOut = new File(args[1], "multiabi-out.apk");
+        Patcher.PatchResult multiRes = Patcher.patch(multiAbiIn, multiAbiOut, dex, allSos, null, null);
+        check(multiRes.ok, "4-ABI patch: " + multiRes.code);
+        try (ZipFile zip = new ZipFile(multiAbiOut)) {
+            for (String abi : new String[]{"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}) {
+                ZipEntry e = zip.getEntry("lib/" + abi + "/libutil.so");
+                check(e != null && e.getMethod() == ZipEntry.STORED, "4-ABI stored " + abi);
+            }
+        }
+
+        // 6) Selective ABI injection: 2-ABI APK given all 4 .so -> only injects the 2 matching ABIs!
+        File twoAbiIn = new File(args[0], "twoabi.apk");
+        withExtra(hello, twoAbiIn, "lib/arm64-v8a/libgame.so", "lib/armeabi-v7a/libgame.so");
+        File twoAbiOut = new File(args[0], "twoabi-out.apk");
+        Patcher.PatchResult twoRes = Patcher.patch(twoAbiIn, twoAbiOut, dex, allSos, null, null);
+        check(twoRes.ok, "2-ABI selective patch: " + twoRes.code);
+        try (ZipFile zip = new ZipFile(twoAbiOut)) {
+            check(zip.getEntry("lib/arm64-v8a/libutil.so") != null, "selective arm64");
+            check(zip.getEntry("lib/armeabi-v7a/libutil.so") != null, "selective armeabi-v7a");
+            check(zip.getEntry("lib/x86/libutil.so") == null, "selective no x86");
+            check(zip.getEntry("lib/x86_64/libutil.so") == null, "selective no x86_64");
+        }
+
         System.out.println(count);
     }
 }

@@ -12,21 +12,19 @@ import com.ce2apk.core.Native;
 import com.ce2apk.ui.Overlay;
 
 /**
- * 载荷的 Bootstrap（android:name 指向的类）。
+ * 载荷的 Bootstrap（android:name 指向的类；或由动态合成的 DynBoot 静态委托调用）。
  *
  * 启动链（docs/03 §2）：
- *   attachBaseContext → System.loadLibrary("util") → JNI_OnLoad 打 [boot] so_loaded
- *   → super.attachBaseContext → [boot] attach_return
- *   → onCreate → [boot] application_created → 注册 ActivityLifecycleCallbacks
- *   → onActivityResumed → Overlay.attachToActivity → [overlay] mounted
+ *   attachBaseContext → beforeAttach() → System.loadLibrary("util") → JNI_OnLoad 打 [boot] so_loaded
+ *   → super.attachBaseContext → afterAttach() → [boot] attach_return
+ *   → onCreate → super.onCreate() → afterCreate(this) → [boot] application_created
+ *   → 注册 ActivityLifecycleCallbacks → onActivityResumed → Overlay.attachToActivity → [overlay] mounted
  *
  * 注意：`so_loaded` 只能由 native 的 JNI_OnLoad 打（M0b 验收要求，不能用 Java 日志替代）。
  */
 public class Boot extends Application {
     public static final String TAG = "CE2APK";
 
-    private Overlay overlay;
-    private Activity owner;
     private static volatile boolean nativeLoaded = false;
 
     /** UI 用来显示「native 是否就绪」 */
@@ -34,8 +32,8 @@ public class Boot extends Application {
         return nativeLoaded;
     }
 
-    @Override
-    protected void attachBaseContext(Context base) {
+    /** DynBoot / Boot.attachBaseContext 调用 super.attachBaseContext 之前执行 */
+    public static void beforeAttach() {
         Log.i(TAG, "[boot] attach_enter");
         try {
             System.loadLibrary("util");
@@ -44,8 +42,39 @@ public class Boot extends Application {
         } catch (Throwable t) {
             Log.e(TAG, "[boot] so_load_failed: " + t);
         }
-        super.attachBaseContext(base);
+    }
+
+    /** DynBoot / Boot.attachBaseContext 调用 super.attachBaseContext 之后执行 */
+    public static void afterAttach() {
         Log.i(TAG, "[boot] attach_return");
+    }
+
+    /** DynBoot / Boot.onCreate 调用 super.onCreate 之后执行 */
+    public static void afterCreate(Application app) {
+        if (app == null) return;
+        Log.i(TAG, "[boot] application_created");
+        String proc = currentProcessName();
+        boolean main = proc == null || proc.equals(app.getPackageName());
+        Log.i(TAG, "[boot] proc=" + (proc == null ? "?" : proc) + " main=" + main);
+        if (!main) {
+            Log.i(TAG, "[boot] panel_skipped_secondary=" + proc);
+            return;                      // F-204：次进程不挂面板
+        }
+        installOverlayLifecycle(app);
+        if (nativeLoaded) {
+            try {
+                new Thread(Boot::nativeSmoke, "ce2apk-selftest").start();
+            } catch (Throwable t) {
+                Log.e(TAG, "[boot] selftest_start_failed", t);
+            }
+        }
+    }
+
+    @Override
+    public void attachBaseContext(Context base) {
+        beforeAttach();
+        super.attachBaseContext(base);
+        afterAttach();
     }
 
     /** 当前进程名（/proc/self/cmdline 第一段）；读不到返回 null */
@@ -63,35 +92,10 @@ public class Boot extends Application {
         }
     }
 
-    /**
-     * F-204 多进程判定：Application 会在每个进程实例化一遍。
-     * 只有「主进程」（进程名 == 包名）才挂面板；次进程只保留后台能力并打诊断日志。
-     * 读不到进程名时保守当成主进程。
-     */
-    private boolean mainProcessOrUnknown() {
-        String p = currentProcessName();
-        return p == null || p.equals(getPackageName());
-    }
-
     @Override
     public void onCreate() {
         super.onCreate();
-        Log.i(TAG, "[boot] application_created");
-        String proc = currentProcessName();
-        boolean main = proc == null || proc.equals(getPackageName());
-        Log.i(TAG, "[boot] proc=" + (proc == null ? "?" : proc) + " main=" + main);
-        if (!main) {
-            Log.i(TAG, "[boot] panel_skipped_secondary=" + proc);
-            return;                      // F-204：次进程不挂面板
-        }
-        installOverlayLifecycle();
-        if (nativeLoaded) {
-            try {
-                new Thread(Boot::nativeSmoke, "ce2apk-selftest").start();
-            } catch (Throwable t) {
-                Log.e(TAG, "[boot] selftest_start_failed", t);
-            }
-        }
+        afterCreate(this);
     }
 
     private static void nativeSmoke() {
@@ -106,14 +110,20 @@ public class Boot extends Application {
         }
     }
 
-    private void installOverlayLifecycle() {
+    private static void installOverlayLifecycle(final Application app) {
         try {
-            registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            app.registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+                private Overlay overlay;
+                private Activity owner;
+
                 @Override public void onActivityCreated(Activity a, Bundle s) {}
                 @Override public void onActivityStarted(Activity a) {}
                 @Override public void onActivityResumed(Activity activity) {
                     try {
-                        if (overlay == null) overlay = new Overlay(getApplicationContext());
+                        if (overlay == null) {
+                            Context appCtx = app.getApplicationContext();
+                            overlay = new Overlay(appCtx != null ? appCtx : app);
+                        }
                         if (overlay.getMountMode() == Overlay.MountMode.WINDOW_MANAGER_OVERLAY
                                 && overlay.isAttached()) return;
                         if (owner != activity || !overlay.isAttached()) {

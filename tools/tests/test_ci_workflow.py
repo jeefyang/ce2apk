@@ -107,6 +107,37 @@ def _(c):
     c.ok("set -euo pipefail" in txt, "test job 的运行步骤应开 set -euo pipefail（避免失败被吞）")
 
 
+@case("ci.yml test job：跑 patcher/core/test_property.sh 的步骤必须导出 SDK（否则 Linux runner 找不到 build-tools/apksigner.jar）")
+def _(c):
+    doc = ci_doc()
+    steps = doc["jobs"]["test"]["steps"]
+    hits = [s for s in steps if "test_property.sh" in str(s.get("run") or "")]
+    c.eq(len(hits), 1, "test job 应有且只有一个跑 patcher/core/test_property.sh 的步骤")
+    for s in hits:
+        run = str(s.get("run") or "")
+        c.ok("SDK=" in run and "export SDK" in run,
+             "patcher 属性测试步骤必须自己导出 SDK（%r）" % run[:160])
+        c.ok("ANDROID_SDK_ROOT" in run and "ANDROID_HOME" in run,
+             "SDK 同第 61 行的取法：ANDROID_SDK_ROOT / ANDROID_HOME / runner 默认路径")
+        c.ok("patchers" not in run and "/usr/local/lib/android/sdk" in run,
+             "SDK 默认路径应与核心自测步骤一致（/usr/local/lib/android/sdk）")
+        if "export SDK" in run and "test_property.sh" in run:
+            c.ok(run.index("export SDK") < run.index("test_property.sh"),
+                 "必须先 export SDK 再跑 test_property.sh")
+    # 与【运行核心自测】同口径（两边取 SDK 的表达式一模一样）
+    core = [s for s in steps if "patcher/core/test.sh" in str(s.get("run") or "")]
+    if core:
+        expr = 'SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"'
+        c.ok(expr in str(core[0].get("run")), "核心自测步骤的 SDK 取法（基准）")
+        for s in hits:
+            c.ok(expr in str(s.get("run") or ""), "patcher 属性测试的 SDK 取法应与核心自测完全一致")
+    # patcher/core/test_property.sh 确实靠 SDK 定位 build-tools（否则这条属性没意义）
+    with open(os.path.join(ROOT, "patcher", "core", "test_property.sh"), encoding="utf-8") as f:
+        tp = f.read()
+    c.ok('SDK="${SDK:-' in tp and "build-tools" in tp, "test_property.sh 用 SDK 拼 build-tools 路径")
+    c.ok('jar="$BT/lib/apksigner.jar"' in tp, "test_property.sh 用 $BT/lib/apksigner.jar 做编译/运行 classpath")
+
+
 @case("ci.yml：workflow 里所有 run 脚本通过 bash -n 语法检查")
 def _(c):
     import shutil
@@ -291,13 +322,14 @@ def _(c):
         c.eq(tracked, [], "git ls-files dist 不得再列出任何 APK")
 
 
-@case("dist/ 一致（本地产物）：如有 APK / PC 工具 zip，必须正好是当前版本号那几个且 SHA256SUMS 对得上")
+@case("dist/ 一致（本地产物）：如有 APK / PC 工具 zip / PC GUI win64 zip，必须正好是当前版本号那几个且 SHA256SUMS 对得上")
 def _(c):
     data = version_and_changelog()
     ver = data["version"]
     patcher = "CE2APK-Patcher-v%s.apk" % ver
     game = "CE2APK-Game-v%s-arm64-test.apk" % ver
     pczip = "ce2apk-pc-v%s.zip" % ver
+    pcguizip = "ce2apk-pc-gui-v%s-win64.zip" % ver
     dist = os.path.join(ROOT, "dist")
     names = sorted(os.listdir(dist))
     apks = [n for n in names if n.endswith(".apk")]
@@ -306,12 +338,14 @@ def _(c):
     if not arts:
         c.ok(True, "本地还没构建 / 已移走 dist/*.apk 与 *.zip：跳过本地产物一致性检查")
     else:
-        stale = [n for n in arts if n not in (patcher, game, pczip)]
+        stale = [n for n in arts if n not in (patcher, game, pczip, pcguizip)]
         c.eq(stale, [], "dist/ 里不应残留旧版本号的产物（release.sh 会清理）")
         if apks:
             c.eq([n for n in apks if n not in (patcher, game)], [], "dist/ 里的 APK 只能是当前版本那两个")
         if zips:
-            c.eq(zips, [pczip], "dist/ 里的 zip 只能是 ce2apk-pc-v<当前版本>.zip")
+            # PC GUI win64 zip 只在 Windows 上构建，可以不存在；存在就必须是当前版本
+            c.eq(zips, sorted([pczip] + ([pcguizip] if pcguizip in zips else [])),
+                 "dist/ 里的 zip 只能是 ce2apk-pc-v<当前版本>.zip（＋可选的 ce2apk-pc-gui-v<当前版本>-win64.zip）")
         sums = os.path.join(dist, "SHA256SUMS.txt")
         c.ok(os.path.isfile(sums), "dist/SHA256SUMS.txt 应存在")
         listed = {}
@@ -324,7 +358,7 @@ def _(c):
                 if m:
                     listed[m.group(2)] = m.group(1)
             c.eq(sorted(listed.keys()), sorted(arts),
-                 "SHA256SUMS.txt 应恰好列 dist/ 里的产物（APK + PC 工具 zip）")
+                 "SHA256SUMS.txt 应恰好列 dist/ 里的产物（APK + PC 工具 zip ＋ 可选的 PC GUI zip）")
         for name in listed:
             if name in names:
                 with open(os.path.join(dist, name), "rb") as f:

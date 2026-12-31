@@ -117,6 +117,36 @@ def _(c):
     c.ok('os.path.join(app, os.path.relpath(full, base))' in sh, "zip 要带顶层目录 CE2APK-PC/")
 
 
+@case("pc-gui/build.sh payload.dex ：默认每次重跑 tools/m0/build.sh 刷新（不再「缺失才编」吃旧缓存），PC_GUI_SKIP_M0_BUILD=1 才跳过")
+def _(c):
+    sh = build_text()
+    # 旧漏洞：`if [[ ! -f .../payload.dex ]]; then` —— 文件已存在就跳过构建，单独跑 pc-gui/build.sh 会吃到旧缓存
+    c.ok('if [[ ! -f "$ROOT/tools/m0/build/payload.dex" ]]' not in sh,
+         "不得再以「payload.dex 不存在」作为构建条件（否则已存在时复用旧缓存）")
+    c.ok('if [[ ! -f "$ROOT/tools/m0/build/payload.dex" ]]; then' not in sh, "旧条件（缺失才编）必须删干净")
+    c.ok('if [[ "${PC_GUI_SKIP_M0_BUILD:-0}" == "1" ]]; then' in sh,
+         '应有显式跳过开关：if [[ "${PC_GUI_SKIP_M0_BUILD:-0}" == "1" ]]; then')
+    m = re.search(r'if \[\[ "\$\{PC_GUI_SKIP_M0_BUILD:-0\}" == "1" \]\]; then(.*?)\nfi\n', sh, re.S)
+    c.ok(m is not None, "PC_GUI_SKIP_M0_BUILD 的 if 块应能被解析（if/else/fi）")
+    if m:
+        block = m.group(1)
+        c.ok("\nelse" in block, "块内必须有 else 分支（默认路径）")
+        skip_part, _, default_part = block.partition("else")
+        c.ok('bash "$ROOT/tools/m0/build.sh"' in default_part,
+             "默认分支（else）必须调用 tools/m0/build.sh 刷新 payload.dex")
+        c.ok('bash "$ROOT/tools/m0/build.sh"' not in skip_part, "跳过分支不得再调 tools/m0/build.sh")
+    # 全脚本只调用一次（发版链路里 PC_GUI_SKIP_M0_BUILD=1 时才不会重复编译）
+    c.eq(sh.count('bash "$ROOT/tools/m0/build.sh"'), 1, "tools/m0/build.sh 只应有一处调用")
+    # 刷新点必须在 pcres 打包（put payload.dex）之前，且跳过后仍校验产物存在
+    c.ok(sh.index('bash "$ROOT/tools/m0/build.sh"')
+         < sh.index('put(os.path.join(root, "tools", "m0", "build", "payload.dex"), "payload.dex")'),
+         "刷新 payload.dex 必须在 pcres 打包之前")
+    c.ok('[[ -f "$ROOT/tools/m0/build/payload.dex" ]] || die "tools/m0/build.sh 没产出 payload.dex"' in sh,
+         "无论构建还是跳过，之后都要校验 payload.dex 存在")
+    head = "\n".join(ln for ln in sh.splitlines()[:40] if ln.startswith("#"))
+    c.ok("PC_GUI_SKIP_M0_BUILD=1" in head, "头部注释要说明 PC_GUI_SKIP_M0_BUILD=1（默认强制刷新）")
+
+
 @case("pc-gui/build.sh 自测：用打出来的 runtime 跑 EngineCli inspect+patch，查 4 个 so、apksigner verify、再启动 exe 看存活")
 def _(c):
     sh = build_text()
@@ -202,3 +232,90 @@ def _(c):
         with zipfile.ZipFile(zpath) as z:
             tops = {n.split("/")[0] for n in z.namelist()}
         c.eq(tops, {"CE2APK-PC"}, "win64 zip 顶层应只有 CE2APK-PC/ 一个目录")
+
+
+# --------------------------------------------------------------------------- #
+# 动态属性（假仓库真跑 build.sh 的前半段）：payload.dex 刷新不看缓存
+# --------------------------------------------------------------------------- #
+def _w(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+STUB_M0_BUILD = """#!/usr/bin/env bash
+set -euo pipefail
+echo called >> "$(dirname "$0")/m0_called.marker"
+mkdir -p "$(dirname "$0")/build"
+printf 'FAKEDEX' > "$(dirname "$0")/build/payload.dex"
+"""
+
+
+def _fake_pc_gui_repo():
+    """假仓库：真的 tools/pc-gui/build.sh + 假 tools/m0/build.sh + 假 JDK/SDK/源码。
+
+    build.sh 用自身位置推 ROOT，所以把脚本原样拷进临时目录就能真跑它（不用改脚本）。
+    """
+    import shutil
+    import tempfile
+
+    tmp = tempfile.mkdtemp(prefix="ce2apk-pcgui-")
+    _w(os.path.join(tmp, "tools", "pc-gui", "build.sh"), build_text())
+    shutil.copy2(os.path.join(ROOT, "CHANGELOG.json"), os.path.join(tmp, "CHANGELOG.json"))
+    _w(os.path.join(tmp, "tools", "m0", "build.sh"), STUB_M0_BUILD)
+    _w(os.path.join(tmp, "tools", "m0", "src", "Dummy.java"), "class Dummy {}\n")
+    jdk = os.path.join(tmp, "fakejdk")
+    _w(os.path.join(jdk, "bin", "java"), "#!/usr/bin/env bash\necho 'openjdk version \"21.0.6\" 2025-01-21 LTS'\n")
+    os.chmod(os.path.join(jdk, "bin", "java"), 0o755)
+    for name in ("javac", "jar", "jlink", "jpackage"):
+        _w(os.path.join(jdk, "bin", name), "#!/usr/bin/env bash\nexit 0\n")
+    sdk = os.path.join(tmp, "fakesdk")
+    _w(os.path.join(sdk, "platforms", "android-35", "android.jar"), "AJAR")
+    for rel in ("build-tools/35.0.1/lib/d8.jar", "build-tools/35.0.1/lib/apksigner.jar",
+                "build-tools/35.0.1/zipalign.exe"):
+        _w(os.path.join(sdk, rel), "X")
+    src = os.path.join(tmp, "fakesrc")
+    _w(os.path.join(src, "com", "ce2apk", "pc", "Main.java"), "class Main {}\n")
+    _w(os.path.join(src, "com", "ce2apk", "pc", "PatcherEngine.java"), "class PatcherEngine {}\n")
+    env = {
+        "JDK": jdk,
+        "SDK": sdk,
+        "PC_GUI_SRC": src,
+        "PC_GUI_OUT": os.path.join(tmp, "pcgui-out"),
+        "PY": sys.executable,
+    }
+    return tmp, env
+
+
+@case("pc-gui/build.sh 动态：payload.dex 已存在时仍重跑 tools/m0/build.sh（不吃旧缓存）；PC_GUI_SKIP_M0_BUILD=1 才跳过")
+def _(c):
+    import shutil
+
+    tmp, env = _fake_pc_gui_repo()
+    try:
+        marker = os.path.join(tmp, "tools", "m0", "m0_called.marker")
+        dex = os.path.join(tmp, "tools", "m0", "build", "payload.dex")
+
+        # 1) 已存在旧 payload.dex → 旧实现会跳过构建；新实现必须照编
+        _w(dex, "STALEDEX")
+        rc, out, err = run(["bash", "tools/pc-gui/build.sh"], cwd=tmp, env=env, timeout=180)
+        c.ok(os.path.isfile(marker),
+             "payload.dex 已存在时也必须跑 tools/m0/build.sh（旧缓存漏洞）。rc=%s out=%r err=%r"
+             % (rc, out[-300:], err[-300:]))
+        with open(dex, encoding="utf-8") as f:
+            c.eq(f.read(), "FAKEDEX", "payload.dex 应被本次构建刷新（不是旧的 STALEDEX）")
+
+        # 2) 显式跳过开关：不调 tools/m0/build.sh、沿用现有 payload.dex
+        os.remove(marker)
+        _w(dex, "STALEDEX")
+        rc2, out2, err2 = run(
+            ["bash", "tools/pc-gui/build.sh"], cwd=tmp,
+            env=dict(env, PC_GUI_SKIP_M0_BUILD="1"), timeout=180,
+        )
+        c.ok(not os.path.isfile(marker),
+             "PC_GUI_SKIP_M0_BUILD=1 时不应调 tools/m0/build.sh（out=%r）" % out2[-300:])
+        c.ok("PC_GUI_SKIP_M0_BUILD" in out2, "跳过时应有明确提示（out=%r）" % out2[-300:])
+        with open(dex, encoding="utf-8") as f:
+            c.eq(f.read(), "STALEDEX", "跳过时应复用现有 payload.dex（未被覆盖）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

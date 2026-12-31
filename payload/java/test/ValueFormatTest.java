@@ -1,5 +1,9 @@
 package com.ce2apk.core;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.Random;
+
 /**
  * ValueFormat 主机自测（不碰 JNI：Native 只用到编译期常量，不会加载 libutil.so）。
  * 跑法：bash payload/java/test.sh
@@ -403,6 +407,382 @@ public final class ValueFormatTest {
         iae("format 未知类型（非法 raw 也要先报类型）", () -> ValueFormat.format(Long.MIN_VALUE, 99, true));
     }
 
+    /* ---------------- 8. 写入越界 4 模式（STRICT / CLAMP / TRUNCATE / AUTO_WIDEN）单测与属性测试 ---------------- */
+
+    private static void checkWriteFail(String name, ValueFormat.WriteParseResult r, int expType) {
+        boolean ok = r != null && !r.ok && !r.adjusted && !r.widened && r.actualType == expType;
+        if (!ok) System.out.println("[FAIL] " + name + " 期望 ok=false,actualType=" + expType
+                + " 实际 " + (r == null ? "null" : ("ok=" + r.ok + ",adj=" + r.adjusted
+                + ",widened=" + r.widened + ",actualType=" + r.actualType)));
+        check(name, ok);
+    }
+
+    private static void checkWriteInt(String name, ValueFormat.WriteParseResult r,
+                                      long expVal, boolean expAdj, int expActualType, boolean expWidened) {
+        boolean ok = r != null && r.ok && r.isInt && r.intVal == expVal && r.adjusted == expAdj
+                && r.actualType == expActualType && r.widened == expWidened;
+        if (!ok) {
+            System.out.println("[FAIL] " + name + " 期望 ok=true,intVal=" + expVal + ",adj=" + expAdj
+                    + ",type=" + expActualType + ",widened=" + expWidened
+                    + " 实际 " + (r == null ? "null" : ("ok=" + r.ok + ",isInt=" + r.isInt
+                    + ",intVal=" + r.intVal + ",adj=" + r.adjusted
+                    + ",type=" + r.actualType + ",widened=" + r.widened)));
+        }
+        check(name, ok);
+    }
+
+    private static void checkWriteFloat(String name, ValueFormat.WriteParseResult r,
+                                        double expVal, boolean expAdj, int expType) {
+        boolean ok = r != null && r.ok && !r.isInt && r.actualType == expType && !r.widened
+                && Double.compare(r.floatVal, expVal) == 0 && r.adjusted == expAdj;
+        if (!ok) {
+            System.out.println("[FAIL] " + name + " 期望 ok=true,floatVal=" + expVal + ",adj=" + expAdj
+                    + ",type=" + expType
+                    + " 实际 " + (r == null ? "null" : ("ok=" + r.ok + ",isInt=" + r.isInt
+                    + ",floatVal=" + r.floatVal + ",adj=" + r.adjusted
+                    + ",type=" + r.actualType + ",widened=" + r.widened)));
+        }
+        check(name, ok);
+    }
+
+    private static long refSignExtend(long u, int bits) {
+        long m = bits == 64 ? -1L : ((1L << bits) - 1L);
+        long v = u & m;
+        if (bits == 64) return v;
+        long signBit = 1L << (bits - 1);
+        if ((v & signBit) != 0) v |= ~m;
+        return v;
+    }
+
+    private static void testParseForWriteUnit() {
+        final int STRICT = ValueFormat.OVERFLOW_STRICT;
+        final int CLAMP = ValueFormat.OVERFLOW_CLAMP;
+        final int TRUNC = ValueFormat.OVERFLOW_TRUNCATE;
+        final int WIDEN = ValueFormat.OVERFLOW_AUTO_WIDEN;
+
+        // 1) 非法输入在所有 4 模式下必须全部 ok=false
+        String[] badAll = {null, "", "   ", "+", "+1", "+0x1", "+1.5", "-", "0x", "-0x", "NaN", "Infinity", "-Infinity", "abc", "1 2"};
+        for (int t = T_I8; t <= T_F64; t++) {
+            for (int mode : new int[]{STRICT, CLAMP, TRUNC, WIDEN, -1, 99}) {
+                for (String b : badAll) {
+                    for (boolean hex : new boolean[]{false, true}) {
+                        for (boolean uns : new boolean[]{false, true}) {
+                            if (hex && t <= T_I64 && "abc".equals(b)) continue; // 0xABC 在 hex 下合法
+                            checkWriteFail("bad t=" + t + " m=" + mode + " [" + b + "]",
+                                    ValueFormat.parseForWrite(b, t, hex, uns, mode), t);
+                        }
+                    }
+                }
+            }
+            if (t <= T_I64) {
+                for (int mode : new int[]{STRICT, CLAMP, TRUNC, WIDEN}) {
+                    checkWriteFail("int rejects decimal t=" + t + " m=" + mode,
+                            ValueFormat.parseForWrite("12.3", t, false, false, mode), t);
+                }
+            } else {
+                for (int mode : new int[]{STRICT, CLAMP, TRUNC, WIDEN}) {
+                    checkWriteFail("float rejects hex t=" + t + " m=" + mode,
+                            ValueFormat.parseForWrite("0x10", t, true, false, mode), t);
+                }
+            }
+        }
+
+        // 2) 未知 overflowMode 按 STRICT 处理
+        checkWriteFail("unknown mode -1 acts as STRICT",
+                ValueFormat.parseForWrite("200", T_I8, false, false, -1), T_I8);
+        checkWriteFail("unknown mode 42 acts as STRICT",
+                ValueFormat.parseForWrite("200", T_I8, false, false, 42), T_I8);
+        checkWriteInt("unknown mode accepts in-range",
+                ValueFormat.parseForWrite("127", T_I8, false, false, 42), 127L, false, T_I8, false);
+
+        // 3) i8 边界用例（有符号/无符号 × 十进制/十六进制 × 4 模式）
+        checkWriteFail("i8 STRICT 128", ValueFormat.parseForWrite("128", T_I8, false, false, STRICT), T_I8);
+        checkWriteInt("i8 CLAMP 128 -> 127", ValueFormat.parseForWrite("128", T_I8, false, false, CLAMP), 127L, true, T_I8, false);
+        checkWriteInt("i8 CLAMP -999 -> -128", ValueFormat.parseForWrite("-999", T_I8, false, false, CLAMP), -128L, true, T_I8, false);
+        checkWriteInt("i8 TRUNC 128 -> -128", ValueFormat.parseForWrite("128", T_I8, false, false, TRUNC), -128L, true, T_I8, false);
+        checkWriteInt("i8 TRUNC 257 -> 1", ValueFormat.parseForWrite("257", T_I8, false, false, TRUNC), 1L, true, T_I8, false);
+        checkWriteInt("i8 TRUNC -129 -> 127", ValueFormat.parseForWrite("-129", T_I8, false, false, TRUNC), 127L, true, T_I8, false);
+
+        // AUTO_WIDEN: i8 -> i16 -> i32 -> i64 -> fail
+        checkWriteInt("i8 WIDEN 127 stays i8", ValueFormat.parseForWrite("127", T_I8, false, false, WIDEN), 127L, false, T_I8, false);
+        checkWriteInt("i8 WIDEN 128 -> i16", ValueFormat.parseForWrite("128", T_I8, false, false, WIDEN), 128L, true, T_I16, true);
+        checkWriteInt("i8 WIDEN -129 -> i16", ValueFormat.parseForWrite("-129", T_I8, false, false, WIDEN), -129L, true, T_I16, true);
+        checkWriteInt("i8 WIDEN 32768 -> i32", ValueFormat.parseForWrite("32768", T_I8, false, false, WIDEN), 32768L, true, T_I32, true);
+        checkWriteInt("i8 WIDEN -32769 -> i32", ValueFormat.parseForWrite("-32769", T_I8, false, false, WIDEN), -32769L, true, T_I32, true);
+        checkWriteInt("i8 WIDEN 2147483648 -> i64", ValueFormat.parseForWrite("2147483648", T_I8, false, false, WIDEN), 2147483648L, true, T_I64, true);
+        checkWriteFail("i8 WIDEN 9223372036854775808 -> fail", ValueFormat.parseForWrite("9223372036854775808", T_I8, false, false, WIDEN), T_I8);
+        checkWriteInt("i16 WIDEN 99999 -> i32", ValueFormat.parseForWrite("99999", T_I16, false, false, WIDEN), 99999L, true, T_I32, true);
+        checkWriteInt("i32 WIDEN 5000000000 -> i64", ValueFormat.parseForWrite("5000000000", T_I32, false, false, WIDEN), 5000000000L, true, T_I64, true);
+        checkWriteFail("i64 WIDEN overflow -> fail", ValueFormat.parseForWrite("999999999999999999999", T_I64, false, false, WIDEN), T_I64);
+
+        // unsigned i8
+        checkWriteFail("u8 STRICT -1", ValueFormat.parseForWrite("-1", T_I8, false, true, STRICT), T_I8);
+        checkWriteFail("u8 STRICT 256", ValueFormat.parseForWrite("256", T_I8, false, true, STRICT), T_I8);
+        checkWriteInt("u8 STRICT 255 -> -1", ValueFormat.parseForWrite("255", T_I8, false, true, STRICT), -1L, false, T_I8, false);
+        checkWriteInt("u8 CLAMP -5 -> 0", ValueFormat.parseForWrite("-5", T_I8, false, true, CLAMP), 0L, true, T_I8, false);
+        checkWriteInt("u8 CLAMP 999 -> 255(-1)", ValueFormat.parseForWrite("999", T_I8, false, true, CLAMP), -1L, true, T_I8, false);
+        checkWriteInt("u8 TRUNC -1 -> 255(-1)", ValueFormat.parseForWrite("-1", T_I8, false, true, TRUNC), -1L, true, T_I8, false);
+        checkWriteInt("u8 TRUNC 256 -> 0", ValueFormat.parseForWrite("256", T_I8, false, true, TRUNC), 0L, true, T_I8, false);
+        checkWriteInt("u8 WIDEN 255 stays i8", ValueFormat.parseForWrite("255", T_I8, false, true, WIDEN), -1L, false, T_I8, false);
+        checkWriteInt("u8 WIDEN 256 -> i16", ValueFormat.parseForWrite("256", T_I8, false, true, WIDEN), 256L, true, T_I16, true);
+        checkWriteInt("u8 WIDEN 65535 -> i16(-1)", ValueFormat.parseForWrite("65535", T_I8, false, true, WIDEN), -1L, true, T_I16, true);
+        checkWriteInt("u8 WIDEN 65536 -> i32", ValueFormat.parseForWrite("65536", T_I8, false, true, WIDEN), 65536L, true, T_I32, true);
+        checkWriteInt("u8 WIDEN 4294967296 -> i64", ValueFormat.parseForWrite("4294967296", T_I8, false, true, WIDEN), 4294967296L, true, T_I64, true);
+        checkWriteInt("u8 WIDEN 2^64-1 -> i64(-1)", ValueFormat.parseForWrite("18446744073709551615", T_I8, false, true, WIDEN), -1L, true, T_I64, true);
+        checkWriteFail("u8 WIDEN 2^64 -> fail", ValueFormat.parseForWrite("18446744073709551616", T_I8, false, true, WIDEN), T_I8);
+        checkWriteFail("u8 WIDEN -1 -> fail", ValueFormat.parseForWrite("-1", T_I8, false, true, WIDEN), T_I8);
+
+        // hex signed vs unsigned
+        checkWriteInt("i8 hex CLAMP 0xFF in-range", ValueFormat.parseForWrite("0xFF", T_I8, false, false, CLAMP), -1L, false, T_I8, false);
+        checkWriteInt("i8 hex CLAMP 0x123 -> 0xFF(-1)", ValueFormat.parseForWrite("0x123", T_I8, false, false, CLAMP), -1L, true, T_I8, false);
+        checkWriteInt("i8 hex TRUNC 0x123 -> 0x23", ValueFormat.parseForWrite("0x123", T_I8, false, false, TRUNC), 0x23L, true, T_I8, false);
+        checkWriteInt("i8 hex WIDEN 0x123 -> i16", ValueFormat.parseForWrite("0x123", T_I8, false, false, WIDEN), 0x123L, true, T_I16, true);
+        checkWriteInt("i8 neg hex CLAMP -0x80 in-range", ValueFormat.parseForWrite("-0x80", T_I8, false, false, CLAMP), -128L, false, T_I8, false);
+        checkWriteInt("i8 neg hex CLAMP -0x90 -> -128", ValueFormat.parseForWrite("-0x90", T_I8, false, false, CLAMP), -128L, true, T_I8, false);
+        checkWriteInt("i8 neg hex TRUNC -0x90 -> 0x70", ValueFormat.parseForWrite("-0x90", T_I8, false, false, TRUNC), 0x70L, true, T_I8, false);
+        checkWriteInt("i8 neg hex WIDEN -0x90 -> i16", ValueFormat.parseForWrite("-0x90", T_I8, false, false, WIDEN), -0x90L, true, T_I16, true);
+
+        // 4) 超大位数 BigInteger（i64 与 u64）
+        String huge = "999999999999999999999999999999";
+        String negHuge = "-" + huge;
+        checkWriteFail("i64 STRICT huge", ValueFormat.parseForWrite(huge, T_I64, false, false, STRICT), T_I64);
+        checkWriteInt("i64 CLAMP huge -> MAX", ValueFormat.parseForWrite(huge, T_I64, false, false, CLAMP), Long.MAX_VALUE, true, T_I64, false);
+        checkWriteInt("i64 CLAMP -huge -> MIN", ValueFormat.parseForWrite(negHuge, T_I64, false, false, CLAMP), Long.MIN_VALUE, true, T_I64, false);
+        checkWriteInt("u64 CLAMP huge -> -1(2^64-1)", ValueFormat.parseForWrite(huge, T_I64, false, true, CLAMP), -1L, true, T_I64, false);
+        checkWriteInt("u64 CLAMP -huge -> 0", ValueFormat.parseForWrite(negHuge, T_I64, false, true, CLAMP), 0L, true, T_I64, false);
+        checkWriteInt("i64 TRUNC 0x10000000000000005 -> 5",
+                ValueFormat.parseForWrite("0x10000000000000005", T_I64, false, false, TRUNC), 5L, true, T_I64, false);
+        checkWriteInt("u64 STRICT 2^64-1 -> -1",
+                ValueFormat.parseForWrite("18446744073709551615", T_I64, false, true, STRICT), -1L, false, T_I64, false);
+        checkWriteInt("u64 TRUNC 2^64 -> 0",
+                ValueFormat.parseForWrite("18446744073709551616", T_I64, false, true, TRUNC), 0L, true, T_I64, false);
+
+        // 5) 浮点溢出（f32 & f64，含 AUTO_WIDEN 不扩宽而安全钳制）
+        checkWriteFail("f32 STRICT 1e40", ValueFormat.parseForWrite("1e40", T_F32, false, false, STRICT), T_F32);
+        checkWriteFloat("f32 CLAMP 1e40 -> +MAX", ValueFormat.parseForWrite("1e40", T_F32, false, false, CLAMP), Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("f32 CLAMP -1e40 -> -MAX", ValueFormat.parseForWrite("-1e40", T_F32, false, false, CLAMP), -Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("f32 TRUNC 1e40 -> +MAX", ValueFormat.parseForWrite("1e40", T_F32, false, false, TRUNC), Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("f32 TRUNC -1e40 -> -MAX", ValueFormat.parseForWrite("-1e40", T_F32, false, false, TRUNC), -Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("f32 WIDEN 1e40 clamps (no widen)", ValueFormat.parseForWrite("1e40", T_F32, false, false, WIDEN), Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("f32 WIDEN -1e40 clamps (no widen)", ValueFormat.parseForWrite("-1e40", T_F32, false, false, WIDEN), -Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("f32 CLAMP 1.5 normal", ValueFormat.parseForWrite("1.5", T_F32, false, false, CLAMP), 1.5, false, T_F32);
+
+        checkWriteFail("f64 STRICT 1e999", ValueFormat.parseForWrite("1e999", T_F64, false, false, STRICT), T_F64);
+        checkWriteFloat("f64 CLAMP 1e999 -> +MAX", ValueFormat.parseForWrite("1e999", T_F64, false, false, CLAMP), Double.MAX_VALUE, true, T_F64);
+        checkWriteFloat("f64 CLAMP -1e999 -> -MAX", ValueFormat.parseForWrite("-1e999", T_F64, false, false, CLAMP), -Double.MAX_VALUE, true, T_F64);
+        checkWriteFloat("f64 TRUNC 1e999 -> +MAX", ValueFormat.parseForWrite("1e999", T_F64, false, false, TRUNC), Double.MAX_VALUE, true, T_F64);
+        checkWriteFloat("f64 TRUNC -1e999 -> -MAX", ValueFormat.parseForWrite("-1e999", T_F64, false, false, TRUNC), -Double.MAX_VALUE, true, T_F64);
+        checkWriteFloat("f64 WIDEN 1e999 -> +MAX", ValueFormat.parseForWrite("1e999", T_F64, false, false, WIDEN), Double.MAX_VALUE, true, T_F64);
+    }
+
+    private static void testStepForWriteUnit() {
+        final int STRICT = ValueFormat.OVERFLOW_STRICT;
+        final int CLAMP = ValueFormat.OVERFLOW_CLAMP;
+        final int TRUNC = ValueFormat.OVERFLOW_TRUNCATE;
+        final int WIDEN = ValueFormat.OVERFLOW_AUTO_WIDEN;
+
+        // i8 signed: 127 + 1
+        checkWriteFail("step i8 STRICT 127+1", ValueFormat.stepForWrite(127L, T_I8, 1L, null, false, STRICT), T_I8);
+        checkWriteInt("step i8 CLAMP 127+1 -> 127", ValueFormat.stepForWrite(127L, T_I8, 1L, null, false, CLAMP), 127L, true, T_I8, false);
+        checkWriteInt("step i8 TRUNC 127+1 -> -128", ValueFormat.stepForWrite(127L, T_I8, 1L, null, false, TRUNC), -128L, true, T_I8, false);
+        checkWriteInt("step i8 WIDEN 127+1 -> i16 128", ValueFormat.stepForWrite(127L, T_I8, 1L, null, false, WIDEN), 128L, true, T_I16, true);
+        checkWriteInt("step i8 WIDEN 127+100000 -> i32", ValueFormat.stepForWrite(127L, T_I8, 100000L, null, false, WIDEN), 100127L, true, T_I32, true);
+        checkWriteInt("step i8 WIDEN 0+5000000000 -> i64", ValueFormat.stepForWrite(0L, T_I8, 5000000000L, null, false, WIDEN), 5000000000L, true, T_I64, true);
+
+        // u8: 0 - 1, 255 + 1
+        checkWriteFail("step u8 STRICT 0-1", ValueFormat.stepForWrite(0L, T_I8, -1L, null, true, STRICT), T_I8);
+        checkWriteInt("step u8 CLAMP 0-1 -> 0", ValueFormat.stepForWrite(0L, T_I8, -1L, null, true, CLAMP), 0L, true, T_I8, false);
+        checkWriteInt("step u8 TRUNC 0-1 -> 255(-1)", ValueFormat.stepForWrite(0L, T_I8, -1L, null, true, TRUNC), -1L, true, T_I8, false);
+        checkWriteFail("step u8 WIDEN 0-1 -> fail", ValueFormat.stepForWrite(0L, T_I8, -1L, null, true, WIDEN), T_I8);
+        checkWriteFail("step u8 STRICT 255+1", ValueFormat.stepForWrite(0xFFL, T_I8, 1L, null, true, STRICT), T_I8);
+        checkWriteInt("step u8 CLAMP 255+1 -> 255(-1)", ValueFormat.stepForWrite(0xFFL, T_I8, 1L, null, true, CLAMP), -1L, true, T_I8, false);
+        checkWriteInt("step u8 TRUNC 255+1 -> 0", ValueFormat.stepForWrite(0xFFL, T_I8, 1L, null, true, TRUNC), 0L, true, T_I8, false);
+        checkWriteInt("step u8 WIDEN 255+1 -> i16 256", ValueFormat.stepForWrite(0xFFL, T_I8, 1L, null, true, WIDEN), 256L, true, T_I16, true);
+
+        // u64: 2^64-1 + 1, 0 - 1
+        checkWriteFail("step u64 STRICT (2^64-1)+1", ValueFormat.stepForWrite(-1L, T_I64, 1L, null, true, STRICT), T_I64);
+        checkWriteInt("step u64 CLAMP (2^64-1)+1 -> -1", ValueFormat.stepForWrite(-1L, T_I64, 1L, null, true, CLAMP), -1L, true, T_I64, false);
+        checkWriteInt("step u64 TRUNC (2^64-1)+1 -> 0", ValueFormat.stepForWrite(-1L, T_I64, 1L, null, true, TRUNC), 0L, true, T_I64, false);
+        checkWriteFail("step u64 WIDEN (2^64-1)+1 -> fail", ValueFormat.stepForWrite(-1L, T_I64, 1L, null, true, WIDEN), T_I64);
+        checkWriteInt("step u64 STRICT (2^63)+1", ValueFormat.stepForWrite(Long.MIN_VALUE, T_I64, 1L, null, true, STRICT), Long.MIN_VALUE + 1L, false, T_I64, false);
+
+        // f32 & f64 step
+        checkWriteFloat("step f32 0.1 + 0.2 -> 0.3f",
+                ValueFormat.stepForWrite(f32raw(0.1f), T_F32, 0L, new BigDecimal("0.2"), false, STRICT), (double) 0.3f, false, T_F32);
+        checkWriteFail("step f32 STRICT MAX + 1e38",
+                ValueFormat.stepForWrite(f32raw(Float.MAX_VALUE), T_F32, 0L, new BigDecimal("1e38"), false, STRICT), T_F32);
+        checkWriteFloat("step f32 CLAMP MAX + 1e38 -> MAX",
+                ValueFormat.stepForWrite(f32raw(Float.MAX_VALUE), T_F32, 0L, new BigDecimal("1e38"), false, CLAMP), Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("step f32 TRUNC -MAX - 1e38 -> -MAX",
+                ValueFormat.stepForWrite(f32raw(-Float.MAX_VALUE), T_F32, 0L, new BigDecimal("-1e38"), false, TRUNC), -Float.MAX_VALUE, true, T_F32);
+        checkWriteFloat("step f32 WIDEN MAX + 1e38 clamps (no widen)",
+                ValueFormat.stepForWrite(f32raw(Float.MAX_VALUE), T_F32, 0L, new BigDecimal("1e38"), false, WIDEN), Float.MAX_VALUE, true, T_F32);
+        checkWriteFail("step f32 NaN rejected even in CLAMP",
+                ValueFormat.stepForWrite(f32raw(Float.NaN), T_F32, 0L, BigDecimal.ONE, false, CLAMP), T_F32);
+        checkWriteFail("step f32 +Inf rejected even in CLAMP",
+                ValueFormat.stepForWrite(f32raw(Float.POSITIVE_INFINITY), T_F32, 0L, BigDecimal.ONE, false, CLAMP), T_F32);
+        checkWriteFail("step f32 null delta rejected",
+                ValueFormat.stepForWrite(f32raw(1.0f), T_F32, 0L, null, false, CLAMP), T_F32);
+
+        checkWriteFail("step f64 STRICT MAX + 1e308",
+                ValueFormat.stepForWrite(f64raw(Double.MAX_VALUE), T_F64, 0L, new BigDecimal("1e308"), false, STRICT), T_F64);
+        checkWriteFloat("step f64 CLAMP MAX + 1e308 -> MAX",
+                ValueFormat.stepForWrite(f64raw(Double.MAX_VALUE), T_F64, 0L, new BigDecimal("1e308"), false, CLAMP), Double.MAX_VALUE, true, T_F64);
+        checkWriteFloat("step f64 TRUNC -MAX - 1e308 -> -MAX",
+                ValueFormat.stepForWrite(f64raw(-Double.MAX_VALUE), T_F64, 0L, new BigDecimal("-1e308"), false, TRUNC), -Double.MAX_VALUE, true, T_F64);
+        checkWriteFloat("step f64 WIDEN -MAX - 1e308 -> -MAX",
+                ValueFormat.stepForWrite(f64raw(-Double.MAX_VALUE), T_F64, 0L, new BigDecimal("-1e308"), false, WIDEN), -Double.MAX_VALUE, true, T_F64);
+        checkWriteFail("step f64 NaN rejected",
+                ValueFormat.stepForWrite(f64raw(Double.NaN), T_F64, 0L, BigDecimal.ONE, false, TRUNC), T_F64);
+        checkWriteFail("step f64 -Inf rejected",
+                ValueFormat.stepForWrite(f64raw(Double.NEGATIVE_INFINITY), T_F64, 0L, BigDecimal.ONE, false, TRUNC), T_F64);
+    }
+
+    private static void testOverflowProperties() {
+        Random rng = new Random(20261231L);
+        int[] intTypes = {T_I8, T_I16, T_I32, T_I64};
+        int[] bitWidths = {8, 16, 32, 64};
+
+        // Property 1: random BigInteger inputs across all 4 int types × signed/unsigned × dec/hex × 4 modes
+        for (int ti = 0; ti < intTypes.length; ti++) {
+            int type = intTypes[ti];
+            int bits = bitWidths[ti];
+            BigInteger uMax = BigInteger.ONE.shiftLeft(bits).subtract(BigInteger.ONE);
+            BigInteger sMin = BigInteger.ONE.shiftLeft(bits - 1).negate();
+            BigInteger sMax = BigInteger.ONE.shiftLeft(bits - 1).subtract(BigInteger.ONE);
+
+            for (int i = 0; i < 60; i++) {
+                int magBits = (i % 4 == 0) ? Math.max(1, bits - 1)
+                        : ((i % 4 == 1) ? Math.min(63, bits + 4)
+                        : ((i % 4 == 2) ? 64 : 96));
+                BigInteger mag = new BigInteger(magBits, rng);
+                boolean neg = rng.nextBoolean() && mag.signum() > 0;
+                BigInteger bi = neg ? mag.negate() : mag;
+
+                for (boolean hex : new boolean[]{false, true}) {
+                    String literal = (neg ? "-" : "") + (hex ? (rng.nextBoolean() ? "0x" : "") + mag.toString(16) : mag.toString(10));
+                    boolean hexFlag = hex && !literal.contains("0x");
+                    for (boolean uns : new boolean[]{false, true}) {
+                        BigInteger lo = uns ? BigInteger.ZERO : (!hex ? sMin : (neg ? sMin : BigInteger.ZERO));
+                        BigInteger hi = uns ? uMax : (!hex ? sMax : (neg ? BigInteger.ZERO : uMax));
+                        boolean inRange = bi.compareTo(lo) >= 0 && bi.compareTo(hi) <= 0;
+
+                        ValueFormat.WriteParseResult rStrict = ValueFormat.parseForWrite(literal, type, hexFlag, uns, ValueFormat.OVERFLOW_STRICT);
+                        ValueFormat.WriteParseResult rClamp = ValueFormat.parseForWrite(literal, type, hexFlag, uns, ValueFormat.OVERFLOW_CLAMP);
+                        ValueFormat.WriteParseResult rTrunc = ValueFormat.parseForWrite(literal, type, hexFlag, uns, ValueFormat.OVERFLOW_TRUNCATE);
+                        ValueFormat.WriteParseResult rWiden = ValueFormat.parseForWrite(literal, type, hexFlag, uns, ValueFormat.OVERFLOW_AUTO_WIDEN);
+
+                        // STRICT matches legacy parseLong / parseUnsignedIntToSignedLong
+                        Long legacy = uns
+                                ? ValueFormat.parseUnsignedIntToSignedLong(literal, type, hexFlag)
+                                : ValueFormat.parseLong(literal, type, hexFlag);
+                        check("prop STRICT==legacy", rStrict.ok == (legacy != null) && !rStrict.widened && rStrict.actualType == type
+                                && (!rStrict.ok || rStrict.intVal == legacy.longValue()));
+
+                        // CLAMP always succeeds and clamps into [lo, hi]
+                        BigInteger expClamped = bi.compareTo(lo) < 0 ? lo : (bi.compareTo(hi) > 0 ? hi : bi);
+                        long expClampVal = refSignExtend(expClamped.longValue(), bits);
+                        check("prop CLAMP", rClamp.ok && rClamp.isInt && !rClamp.widened && rClamp.actualType == type
+                                && rClamp.intVal == expClampVal && rClamp.adjusted == !inRange);
+
+                        // TRUNCATE always succeeds and preserves low `bits`
+                        long expTruncVal = refSignExtend(bi.longValue(), bits);
+                        check("prop TRUNC", rTrunc.ok && rTrunc.isInt && !rTrunc.widened && rTrunc.actualType == type
+                                && rTrunc.intVal == expTruncVal && rTrunc.adjusted == !inRange);
+
+                        // AUTO_WIDEN selects the narrowest integer type >= type that fits strictly, else fails
+                        int expWidenType = -1;
+                        long expWidenVal = 0L;
+                        for (int cand = type; cand <= T_I64; cand++) {
+                            Long cv = uns
+                                    ? ValueFormat.parseUnsignedIntToSignedLong(literal, cand, hexFlag)
+                                    : ValueFormat.parseLong(literal, cand, hexFlag);
+                            if (cv != null) {
+                                expWidenType = cand;
+                                expWidenVal = cv.longValue();
+                                break;
+                            }
+                        }
+                        if (expWidenType < 0) {
+                            check("prop WIDEN fail", !rWiden.ok && !rWiden.widened && rWiden.actualType == type);
+                        } else {
+                            boolean w = expWidenType != type;
+                            check("prop WIDEN ok", rWiden.ok && rWiden.actualType == expWidenType
+                                    && rWiden.widened == w && rWiden.adjusted == w && rWiden.intVal == expWidenVal);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Property 2: stepForWrite integer oracle across all 4 modes + TRUNCATE wrap-around invertibility
+        for (int ti = 0; ti < intTypes.length; ti++) {
+            int type = intTypes[ti];
+            int bits = bitWidths[ti];
+            long m = bits == 64 ? -1L : ((1L << bits) - 1L);
+            BigInteger uMax = BigInteger.ONE.shiftLeft(bits).subtract(BigInteger.ONE);
+            BigInteger sMin = BigInteger.ONE.shiftLeft(bits - 1).negate();
+            BigInteger sMax = BigInteger.ONE.shiftLeft(bits - 1).subtract(BigInteger.ONE);
+
+            for (int i = 0; i < 60; i++) {
+                long raw = rng.nextLong();
+                long delta = (i % 4 == 0) ? (rng.nextInt(5) - 2)
+                        : ((i % 4 == 1) ? (rng.nextInt(100000) - 50000) : rng.nextLong());
+                for (boolean uns : new boolean[]{false, true}) {
+                    BigInteger cur = uns
+                            ? (bits < 64 ? BigInteger.valueOf(raw & m)
+                                         : (raw >= 0 ? BigInteger.valueOf(raw) : BigInteger.valueOf(raw).add(BigInteger.ONE.shiftLeft(64))))
+                            : BigInteger.valueOf(refSignExtend(raw, bits));
+                    BigInteger next = cur.add(BigInteger.valueOf(delta));
+                    BigInteger lo = uns ? BigInteger.ZERO : sMin;
+                    BigInteger hi = uns ? uMax : sMax;
+                    boolean inRange = next.compareTo(lo) >= 0 && next.compareTo(hi) <= 0;
+
+                    ValueFormat.WriteParseResult rs = ValueFormat.stepForWrite(raw, type, delta, null, uns, ValueFormat.OVERFLOW_STRICT);
+                    ValueFormat.WriteParseResult rc = ValueFormat.stepForWrite(raw, type, delta, null, uns, ValueFormat.OVERFLOW_CLAMP);
+                    ValueFormat.WriteParseResult rt = ValueFormat.stepForWrite(raw, type, delta, null, uns, ValueFormat.OVERFLOW_TRUNCATE);
+                    ValueFormat.WriteParseResult rw = ValueFormat.stepForWrite(raw, type, delta, null, uns, ValueFormat.OVERFLOW_AUTO_WIDEN);
+
+                    check("prop step STRICT", rs.ok == inRange && !rs.widened && rs.actualType == type
+                            && (!inRange || (!rs.adjusted && rs.intVal == refSignExtend(next.longValue(), bits))));
+                    BigInteger expC = next.compareTo(lo) < 0 ? lo : (next.compareTo(hi) > 0 ? hi : next);
+                    check("prop step CLAMP", rc.ok && !rc.widened && rc.actualType == type
+                            && rc.adjusted == !inRange && rc.intVal == refSignExtend(expC.longValue(), bits));
+                    check("prop step TRUNC", rt.ok && !rt.widened && rt.actualType == type
+                            && rt.adjusted == !inRange && rt.intVal == refSignExtend(next.longValue(), bits));
+
+                    int expW = -1;
+                    int expWBits = 0;
+                    for (int cand = type; cand <= T_I64; cand++) {
+                        int cb = bitWidths[cand];
+                        BigInteger cLo = uns ? BigInteger.ZERO : BigInteger.ONE.shiftLeft(cb - 1).negate();
+                        BigInteger cHi = uns ? BigInteger.ONE.shiftLeft(cb).subtract(BigInteger.ONE)
+                                             : BigInteger.ONE.shiftLeft(cb - 1).subtract(BigInteger.ONE);
+                        if (next.compareTo(cLo) >= 0 && next.compareTo(cHi) <= 0) {
+                            expW = cand;
+                            expWBits = cb;
+                            break;
+                        }
+                    }
+                    if (expW < 0) {
+                        check("prop step WIDEN fail", !rw.ok && !rw.widened && rw.actualType == type);
+                    } else {
+                        boolean w = expW != type;
+                        check("prop step WIDEN ok", rw.ok && rw.actualType == expW
+                                && rw.widened == w && rw.adjusted == w
+                                && rw.intVal == refSignExtend(next.longValue(), expWBits));
+                    }
+
+                    // TRUNCATE invertibility: (raw + delta) - delta == raw (mod 2^bits) when delta != Long.MIN_VALUE
+                    if (delta != Long.MIN_VALUE) {
+                        ValueFormat.WriteParseResult back = ValueFormat.stepForWrite(rt.intVal, type, -delta, null, uns, ValueFormat.OVERFLOW_TRUNCATE);
+                        check("prop step TRUNC invertible", back.ok && ((back.intVal & m) == (raw & m)));
+                    }
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) {
         check("exact decimal", ValueFormat.parseLong("9007199254740993", 3, false) == 9007199254740993L);
         check("exact hex", ValueFormat.parseLong("8000000000000001", 3, true) == Long.MIN_VALUE + 1);
@@ -416,6 +796,9 @@ public final class ValueFormatTest {
         testRoundTrips();
         testFloatRoundTrips();
         testTypeNameAndUnknownType();
+        testParseForWriteUnit();
+        testStepForWriteUnit();
+        testOverflowProperties();
 
         System.out.println("ValueFormat 自测：" + pass + " 通过 / " + fail + " 失败");
         if (fail != 0) System.exit(1);

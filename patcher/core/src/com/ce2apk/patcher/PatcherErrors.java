@@ -40,7 +40,7 @@ public final class PatcherErrors {
             case ERR_FINAL_CLASS:       return "目标的 Application 是 final 类，无法继承";
             case ERR_SPLIT:             return "这是 split / 多 APK 包，暂不支持";
             case ERR_NO_DEX:            return "APK 里没有 classes*.dex";
-            case ERR_MIN_SDK_TOO_LOW:   return "minSdk 太低（低于 24）";
+            case ERR_MIN_SDK_TOO_LOW:   return "minSdk 太低（低于 21）";
             case ERR_ZIP_FAILED:        return "重写 APK（ZIP）失败";
             case ERR_ALIGN_FAILED:      return "APK 对齐失败";
             case ERR_SIGN_FAILED:       return "APK 签名失败";
@@ -74,7 +74,7 @@ public final class PatcherErrors {
             case ERR_NO_DEX:
                 return "包内没有可执行 dex（可能是资源包或加固壳），请换一个完整的原版 APK";
             case ERR_MIN_SDK_TOO_LOW:
-                return "本工具要求 minSdk ≥ 24（Android 7.0），这个包版本太老，请放弃该包或换一个更新的版本";
+                return "本工具要求 minSdk ≥ 21（Android 5.0），这个包版本太老，请放弃该包或换一个更新的版本";
             case ERR_ZIP_FAILED:
                 return "请检查磁盘剩余空间与输出目录写权限，或换一个输出路径后重试";
             case ERR_ALIGN_FAILED:
@@ -85,7 +85,7 @@ public final class PatcherErrors {
                 return "产物未通过静态自检，请删除输出文件后重试；反复失败请把错误码反馈给开发者";
             case ERR_NO_PAYLOAD:
                 return "请确认载荷文件（payload dex 与 so）已正确打包进本应用，缺失时重新安装本工具";
-            case ERR_ABI_MISMATCH: return "请选择与载荷架构一致的单 ABI 原包";
+            case ERR_ABI_MISMATCH: return "请确认载荷已包含该原包所需的全部 CPU 架构";
             case ERR_LIB_COLLISION: return "请选择没有同名库冲突的原包";
             case ERR_ZIP_LIMIT: return "请检查压缩包条目数、解压大小及声明大小是否正常";
             case ERR_IO:

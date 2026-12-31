@@ -19,6 +19,9 @@
 #   PC_GUI_OUT=... app-image 输出目录（默认 tools/pc-gui/dist）
 #   PC_GUI_MODULES=... jlink 模块（默认 java.se,jdk.compiler,jdk.unsupported,jdk.crypto.ec,jdk.zipfs）
 #   PC_GUI_NO_ICON=1  不生成/不使用 exe 图标
+#   PC_GUI_SKIP_M0_BUILD=1  跳过 tools/m0/build.sh，直接复用现有 tools/m0/build/payload.dex
+#                           （默认每次都重跑 tools/m0/build.sh 刷新 payload.dex，不吃旧缓存；
+#                           发版脚本 release.sh 已在 [3/5] 编过 payload.dex，会用这个开关避免重编）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -93,9 +96,12 @@ step "[2/7] 准备 pcres 资源（打进 jar，运行时按 /pcres/<name> 读）
 PCRES="$BUILD/resources/pcres"
 mkdir -p "$PCRES"
 
-# payload.dex：没有就先编（tools/m0/build.sh 会把 payload.dex + PatchTool/DexDefinal/DexInfo 编出来）
-if [[ ! -f "$ROOT/tools/m0/build/payload.dex" ]]; then
-    echo "   tools/m0/build/payload.dex 不存在 → 先跑 tools/m0/build.sh"
+# payload.dex：默认每次都重跑 tools/m0/build.sh 刷新（否则已存在时会被当成缓存跳过，
+# 单独跑 pc-gui/build.sh 时就吃到旧 payload.dex）。只有显式 PC_GUI_SKIP_M0_BUILD=1 才跳过。
+if [[ "${PC_GUI_SKIP_M0_BUILD:-0}" == "1" ]]; then
+    echo "   PC_GUI_SKIP_M0_BUILD=1 → 跳过 tools/m0/build.sh（复用现有 payload.dex）"
+else
+    echo "   → 跑 tools/m0/build.sh 刷新 tools/m0/build/payload.dex"
     SDK="$SDK" BT="$BT" AJ="$AJ" JDK="$JDK" bash "$ROOT/tools/m0/build.sh" | tail -2
 fi
 [[ -f "$ROOT/tools/m0/build/payload.dex" ]] || die "tools/m0/build.sh 没产出 payload.dex"

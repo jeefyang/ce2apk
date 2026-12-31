@@ -8,6 +8,9 @@
   - 参数 / 版本校验（重复版本、<= 当前版本、缺 --title、空 --note、非法版本号）必须被拒且不落盘
   - --dry-run 不改任何文件
   - 成功路径：versionCode+1、releases 倒序、date=YYYY-MM-DD、commit + tag
+  - PC 桌面版 GUI 联动：Windows 上自动跑 tools/pc-gui/build.sh --no-selftest（透传 JDK/SDK、
+    PC_GUI_SKIP_M0_BUILD=1）、把 win64 zip 同步进 dist/ 并清旧版、SHA256SUMS 含它、不入库；
+    --no-pc-gui / SKIP_PC_GUI=1 / 非 Windows / 缺 jpackage 四种情况友好跳过
 全部在临时仓库副本里跑，不碰真实仓库。
 
 注意：所有与「当前仓库版本」有关的期望值（version / versionCode / 下一个版本号）都由
@@ -30,6 +33,10 @@ STUB_TEST = "#!/usr/bin/env bash\necho '== stub 自测 =='\nexit 0\n"
 STUB_TEST_FAIL = "#!/usr/bin/env bash\necho '== stub 自测（故意失败）=='\nexit 1\n"
 STUB_BUILD = """#!/usr/bin/env bash
 set -euo pipefail
+# 可选：CE2APK_STUB_LOG 指向仓库外的文件时记下 release.sh 透传的 SDK/JDK
+if [[ -n "${CE2APK_STUB_LOG:-}" ]]; then
+  echo "m0_build sdk=${SDK:-} jdk=${JDK:-}" >> "$CE2APK_STUB_LOG"
+fi
 mkdir -p "$(dirname "$0")/build"
 printf 'FAKEDEX' > "$(dirname "$0")/build/payload.dex"
 echo "stub build ok"
@@ -46,6 +53,50 @@ mkdir -p app/build/outputs/apk/debug
 printf 'FAKEAPK' > app/build/outputs/apk/debug/app-debug.apk
 echo "stub gradle ok: $*"
 """
+
+# 假 tools/pc-gui/build.sh：把参数与环境记到 dist/call.txt，再产出假的 win64 zip。
+# release.sh 的 [4c/5] 会在 cwd=$ROOT 下调它：bash tools/pc-gui/build.sh --no-selftest
+STUB_PC_GUI = """#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p tools/pc-gui/dist
+{
+  echo "args=$*"
+  echo "skip_m0=${PC_GUI_SKIP_M0_BUILD:-}"
+  echo "jdk=${JDK:-}"
+  echo "sdk=${SDK:-}"
+  echo "py=${PY:-}"
+} > tools/pc-gui/dist/call.txt
+VER=$("${PY:-python}" -c 'import json;print(json.load(open("CHANGELOG.json",encoding="utf-8"))["version"])')
+printf 'PKZIP' > "tools/pc-gui/dist/ce2apk-pc-gui-v${VER}-win64.zip"
+echo "stub pc-gui ok (v${VER})"
+"""
+
+
+def _install_pc_gui_stub(tmp):
+    """在临时仓库里装一份假的 tools/pc-gui/build.sh + 假 JDK（只有 bin/jpackage 一个文件）。"""
+    script = os.path.join(tmp, "tools", "pc-gui", "build.sh")
+    _w(script, STUB_PC_GUI)
+    os.chmod(script, 0o755)
+    fake_jdk = os.path.join(tmp, "fakejdk")
+    _w(os.path.join(fake_jdk, "bin", "jpackage"), "#!/bin/sh\nexit 0\n")
+    return fake_jdk
+
+
+def _build_env(tmp, fake_jdk, **extra):
+    """构建分支需要的 env：假 gradle、假的 JDK（带 bin/jpackage），OSTYPE 可覆盖。"""
+    fake_gradle = os.path.join(tmp, "fake-gradle.sh")
+    if not os.path.isfile(fake_gradle):
+        _w(fake_gradle, STUB_GRADLE)
+        os.chmod(fake_gradle, 0o755)
+    env = {
+        "GRADLE": fake_gradle,
+        "SDK": "/d/android_sdk",
+        "JAVA_HOME": "/tmp/fake-java-home",
+        "JDK": fake_jdk,
+        "OSTYPE": "msys",
+    }
+    env.update(extra)
+    return env
 
 
 def _copy_pack_inputs(tmp):
@@ -64,6 +115,9 @@ def _copy_pack_inputs(tmp):
     cp(os.path.join("tools", "m0", "src"), True)
     cp(os.path.join("payload", "java", "src"), True)
     cp(os.path.join("payload", "android", "lib", "src", "main", "java", "com", "ce2apk", "ui"), True)
+    # 注入端 Android 库里的 ChanglogData.java（gen_changelog_java.py 会同时写这两份）
+    cp(os.path.join("payload", "android", "lib", "src", "main", "java", "com", "ce2apk", "core",
+                    "ChangelogData.java"))
     for rel in ("ce2apk_core.c", "ce2apk_core.h"):
         cp(os.path.join("core", "c", rel))
     for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
@@ -580,3 +634,233 @@ def _(c):
     c.ok('PATCHER="CE2APK-Patcher-v${VER}.apk"' in ci, "CI 的 Patcher 产物命名与 release.sh 一致")
     c.ok('GAME="CE2APK-Game-v${VER}-arm64-test.apk"' in ci, "CI 的 Game 产物命名与 release.sh 一致")
     c.ok('PCZIP="ce2apk-pc-v${VER}.zip"' in ci, "CI 的 PC 工具 zip 命名与 release.sh 一致")
+
+
+# --------------------------------------------------------------------------- #
+# 5. PC 桌面版 GUI 联动（tools/pc-gui/build.sh → dist/ce2apk-pc-gui-v<VER>-win64.zip）
+# --------------------------------------------------------------------------- #
+@case("release.sh × PC GUI（Windows 模拟）：自动跑 build.sh --no-selftest（透传 JDK/SDK、PC_GUI_SKIP_M0_BUILD=1）、"
+      "zip 进 dist/ 并清旧版、SHA256SUMS 含它、产物不入库")
+def _(c):
+    nv = next_version(baseline(), 1)
+    tmp = make_repo()
+    try:
+        fake_jdk = _install_pc_gui_stub(tmp)
+        # 先放两个旧版本产物，验证会被清掉
+        _w(os.path.join(tmp, "dist", "ce2apk-pc-gui-v0.0.1-win64.zip"), "OLDGUI")
+        _w(os.path.join(tmp, "dist", "ce2apk-pc-gui-v0.0.2-win64.zip"), "OLDGUI2")
+        rc, out, err = release(
+            tmp, [nv, "--title", "GUI 联动", "--note", "n1", "--no-push"], env=_build_env(tmp, fake_jdk)
+        )
+        c.eq(rc, 0, "带 PC GUI 的构建分支退出码（stderr=%s）" % err.strip()[-400:])
+        dist = os.path.join(tmp, "dist")
+        names = sorted(os.listdir(dist))
+        guizip = "ce2apk-pc-gui-v%s-win64.zip" % nv
+        c.ok(guizip in names, "dist/ 应产出 %s（实际 %r）" % (guizip, names))
+        c.eq([n for n in names if n.startswith("ce2apk-pc-gui-v") and n != guizip], [],
+             "旧版本的 ce2apk-pc-gui-v*.zip 应被清掉")
+        c.ok("PC 桌面版 GUI" in out or "pc-gui" in out, "release.sh 应打印 PC GUI 的产出信息")
+        # 传参 / 环境：--no-selftest、PC_GUI_SKIP_M0_BUILD=1（[3/5] 已编过 payload.dex）、JDK / SDK 透传
+        call = os.path.join(tmp, "tools", "pc-gui", "dist", "call.txt")
+        c.ok(os.path.isfile(call), "应真的调用了 tools/pc-gui/build.sh（stub 会写 call.txt）")
+        if os.path.isfile(call):
+            with open(call, encoding="utf-8") as f:
+                txt = f.read()
+            c.ok("args=--no-selftest" in txt, "应带 --no-selftest（发版只出包，不跑 GUI 自测）：%r" % txt)
+            c.ok("skip_m0=1" in txt, "应传 PC_GUI_SKIP_M0_BUILD=1（避免重复编刚编过的 payload.dex）：%r" % txt)
+            c.ok("fakejdk" in txt, "JDK 应透传给 build.sh：%r" % txt)
+            c.ok("android_sdk" in txt, "SDK 应透传给 build.sh：%r" % txt)
+        # SHA256SUMS：四个产物（2 APK + PC 工具 zip + PC GUI zip），哈希对得上
+        sums = os.path.join(dist, "SHA256SUMS.txt")
+        listed = {}
+        if os.path.isfile(sums):
+            with open(sums, encoding="utf-8") as f:
+                for ln in (l.strip() for l in f if l.strip()):
+                    parts = ln.split(None, 1)
+                    if len(parts) == 2:
+                        listed[parts[1].lstrip("*")] = parts[0]
+            want = sorted([
+                "CE2APK-Patcher-v%s.apk" % nv,
+                "CE2APK-Game-v%s-arm64-test.apk" % nv,
+                "ce2apk-pc-v%s.zip" % nv,
+                guizip,
+            ])
+            c.eq(sorted(listed.keys()), want, "SHA256SUMS 应列出 2 APK + PC 工具 zip + PC GUI zip")
+            for name, digest in listed.items():
+                with open(os.path.join(dist, name), "rb") as f:
+                    c.eq(digest, hashlib.sha256(f.read()).hexdigest(), "%s 的 sha256 与 SHA256SUMS 一致" % name)
+        else:
+            c.fail("缺 dist/SHA256SUMS.txt")
+        # 本地产物绝不入库
+        rc2, out_g, _ = git(tmp, "ls-files", "dist")
+        tracked = [n for n in out_g.split() if n.endswith((".apk", ".zip")) or n.endswith("SHA256SUMS.txt")]
+        c.eq(tracked, [], "dist/ 里的本地产物（含 PC GUI zip）不得被提交")
+        rc2, out_g, _ = git(tmp, "status", "--porcelain")
+        dirty = [ln for ln in out_g.splitlines() if ln.strip() and not ln.strip().startswith("?? dist/")]
+        c.eq(dirty, [], "除 dist/ 本地产物外工作区应干净（%r）" % out_g.strip()[:200])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh × PC GUI：非 Windows / --no-pc-gui / SKIP_PC_GUI=1 / 缺 jpackage 四种情况友好跳过（不报错、不出 zip）")
+def _(c):
+    data = baseline()
+    cases = [
+        ("非 Windows（OSTYPE=linux-gnu）", {"OSTYPE": "linux-gnu"}, [], "非 Windows"),
+        ("--no-pc-gui", {}, ["--no-pc-gui"], "--no-pc-gui"),
+        ("SKIP_PC_GUI=1", {"SKIP_PC_GUI": "1"}, [], "SKIP_PC_GUI"),
+        ("缺 JDK 21 jpackage", {"JDK": "/nonexistent-jdk"}, [], "jpackage"),
+    ]
+    for label, env_extra, args, want_msg in cases:
+        tmp = make_repo()
+        try:
+            nv = next_version(data, 1)
+            fake_jdk = _install_pc_gui_stub(tmp)
+            env = _build_env(tmp, fake_jdk, **env_extra)
+            rc, out, err = release(
+                tmp, [nv, "--title", "跳过用例", "--note", "n1", "--no-push"] + args, env=env
+            )
+            c.eq(rc, 0, "%s：应正常退出（stderr=%s）" % (label, err.strip()[-300:]))
+            c.ok(want_msg in out, "%s：应打印跳过原因（含 %r），实际：%r" % (label, want_msg, out.strip()[-300:]))
+            dist = os.path.join(tmp, "dist")
+            gui_zips = [n for n in os.listdir(dist) if n.startswith("ce2apk-pc-gui-v")]
+            c.eq(gui_zips, [], "%s：不应产出 PC GUI zip" % label)
+            call = os.path.join(tmp, "tools", "pc-gui", "dist", "call.txt")
+            c.ok(not os.path.isfile(call), "%s：不应调用 tools/pc-gui/build.sh" % label)
+            sums = os.path.join(dist, "SHA256SUMS.txt")
+            with open(sums, encoding="utf-8") as f:
+                listed = sorted(ln.split(None, 1)[1].lstrip("*")
+                                for ln in (l.strip() for l in f if l.strip()) if len(ln.split(None, 1)) == 2)
+            c.eq(listed, sorted([
+                "CE2APK-Patcher-v%s.apk" % nv,
+                "CE2APK-Game-v%s-arm64-test.apk" % nv,
+                "ce2apk-pc-v%s.zip" % nv,
+            ]), "%s：SHA256SUMS 仍只列三个产物（没有 GUI zip）" % label)
+            rc2, out_g, _ = git(tmp, "tag", "-l", "v" + nv)
+            c.eq(out_g.strip(), "v" + nv, "%s：发版本身应成功（tag v%s）" % (label, nv))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh 静态：--no-pc-gui 选项入存在 + PC GUI 产物名/清理/SHA256SUMS 追加/git rm 兜底 都在脚本里")
+def _(c):
+    with open(os.path.join(ROOT, "tools", "release.sh"), encoding="utf-8") as f:
+        sh = f.read()
+    c.ok("--no-pc-gui) NO_PC_GUI=1" in sh, "应支持 --no-pc-gui 选项")
+    c.ok('NO_PC_GUI=0' in sh, "应有 NO_PC_GUI 默认值")
+    c.ok('PCGZIP_OUT="dist/ce2apk-pc-gui-v${VERSION}-win64.zip"' in sh, "PC GUI 产物名应带版本号")
+    c.ok('"$ROOT/tools/pc-gui/build.sh"' in sh and "--no-selftest" in sh,
+         "应调用 tools/pc-gui/build.sh 并带 --no-selftest")
+    c.ok("PC_GUI_SKIP_M0_BUILD=1" in sh, "应传 PC_GUI_SKIP_M0_BUILD=1（不重复编 payload.dex）")
+    c.ok('for f in "$ROOT"/dist/ce2apk-pc-gui-v*.zip' in sh, "应清理 dist/ 里旧版本的 PC GUI zip")
+    c.ok('"$PCGZIP_OUT" "dist/SHA256SUMS.txt"' in sh, "git rm --cached 兜底列表要覆盖 PC GUI zip")
+    c.ok('sha256sum "$(basename "$PCGZIP_OUT")" >> SHA256SUMS.txt' in sh, "SHA256SUMS 要追加 PC GUI zip（有才加）")
+    c.ok('msys*' in sh and 'cygwin*' in sh, "Windows 判定用 OSTYPE msys*/cygwin*")
+    c.ok("非 Windows" in sh, "非 Windows 要有友好的跳过提示")
+    c.ok("SKIP_PC_GUI" in sh, "支持 SKIP_PC_GUI=1 环境变量跳过")
+
+
+# --------------------------------------------------------------------------- #
+# 6. 回滚也要还原生成文件 / PC GUI 标记 / env 透传
+# --------------------------------------------------------------------------- #
+def _read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+@case("release.sh 回滚：第 2 步自测失败后 ChangelogData.java（两份）也还原，不留脏生成文件、工作区干净")
+def _(c):
+    nv = next_version(baseline(), 1)
+    tmp = make_repo(test_script=STUB_TEST_FAIL)
+    try:
+        gens = [
+            os.path.join(tmp, "payload", "java", "src", "com", "ce2apk", "core", "ChangelogData.java"),
+            os.path.join(tmp, "payload", "android", "lib", "src", "main", "java", "com", "ce2apk", "core",
+                         "ChangelogData.java"),
+        ]
+        for g in gens:
+            c.ok(os.path.isfile(g), "临时仓库里应有生成文件 %s（make_repo 要按真仓库复制）" % os.path.basename(g))
+        before = [_read(g) for g in gens]
+        rc, out, err = release(tmp, [nv, "--title", "回滚生成文件", "--note", "n1", "--no-build", "--no-push"])
+        c.ok(rc != 0, "自测失败应非 0 退出（实际 %d）" % rc)
+        for g, b in zip(gens, before):
+            # 用摘要比而不是整份字节比：失败时的报错不会被 20KB 的 Java 源码淹没
+            c.eq(hashlib.sha256(_read(g)).hexdigest(), hashlib.sha256(b).hexdigest(),
+                 "%s 必须字节级还原（不能残留新版本号）" % os.path.relpath(g, tmp))
+            c.ok(nv.encode() not in _read(g), "%s 里不得残留新版本号 v%s" % (os.path.basename(g), nv))
+        # gen_changelog_java.py --check 必须重新通过（JSON 与生成文件同步）
+        rc2, out2, err2 = run([sys.executable, "tools/gen_changelog_java.py", "--check"], cwd=tmp)
+        c.eq(rc2, 0, "回滚后 ChangelogData 应与 CHANGELOG.json 同步（%s）" % (out2 + err2).strip()[-200:])
+        rc2, out_g, _ = git(tmp, "status", "--porcelain")
+        c.eq(out_g.strip(), "", "回滚后工作区应完全干净（%r）" % out_g.strip()[:300])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh × PC GUI：BUILT_PC_GUI 标记 —— 跳过时 dist 里同版本号残留的旧 GUI zip 不得进 SHA256SUMS")
+def _(c):
+    data = baseline()
+    nv = next_version(data, 1)
+    tmp = make_repo()
+    try:
+        fake_jdk = _install_pc_gui_stub(tmp)
+        stale = "ce2apk-pc-gui-v%s-win64.zip" % nv
+        _w(os.path.join(tmp, "dist", stale), "STALE-GUI-ZIP")  # 上一轮同名残留
+        rc, out, err = release(tmp, [nv, "--title", "跳过不误收", "--note", "n1", "--no-pc-gui", "--no-push"],
+                               env=_build_env(tmp, fake_jdk))
+        c.eq(rc, 0, "退出码（stderr=%s）" % err.strip()[-300:])
+        with open(os.path.join(tmp, "dist", "SHA256SUMS.txt"), encoding="utf-8") as f:
+            listed = sorted(ln.split(None, 1)[1].lstrip("*")
+                            for ln in (l.strip() for l in f if l.strip()) if len(ln.split(None, 1)) == 2)
+        c.ok(stale not in listed, "跳过后 SHA256SUMS 不得列入同版本残留旧 GUI zip（实际 %r）" % listed)
+        c.eq(listed, sorted([
+            "CE2APK-Patcher-v%s.apk" % nv,
+            "CE2APK-Game-v%s-arm64-test.apk" % nv,
+            "ce2apk-pc-v%s.zip" % nv,
+        ]), "跳过后 SHA256SUMS 只列三个产物")
+        # 对照：真构建时那个 zip 才会进去（且是本次新建的，不是残留）
+        call = os.path.join(tmp, "tools", "pc-gui", "dist", "call.txt")
+        c.ok(not os.path.isfile(call), "跳过后不应调用 tools/pc-gui/build.sh")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@case("release.sh × PC GUI 环境透传：只设 JAVA_HOME（Windows 路径）时自动 cygpath -u 成 PCG_JDK；PY / SDK / JDK 都透传，"
+      "[3/5] 的 m0/build.sh 也拿到 SDK")
+def _(c):
+    import tempfile as _tempfile
+
+    nv = next_version(baseline(), 1)
+    tmp = make_repo()
+    logf = os.path.join(_tempfile.mkdtemp(prefix="ce2apk-stublog-"), "stub.log")
+    try:
+        fake_jdk = _install_pc_gui_stub(tmp)
+        # 只给 JAVA_HOME（这里是 Windows 风格的反斜杠绝对路径），JDK 显式留空
+        # SDK 也留空：验证 release.sh 自己初始化 SDK_DIR 并显式透传（不靠子进程继承）
+        env = _build_env(tmp, fake_jdk, JDK="", JAVA_HOME=fake_jdk, SDK="", CE2APK_STUB_LOG=logf, PY="python")
+        rc, out, err = release(tmp, [nv, "--title", "env 透传", "--note", "n1", "--no-push"], env=env)
+        c.eq(rc, 0, "退出码（stderr=%s）" % err.strip()[-400:])
+        call = os.path.join(tmp, "tools", "pc-gui", "dist", "call.txt")
+        c.ok(os.path.isfile(call), "应调用了 tools/pc-gui/build.sh")
+        txt = ""
+        if os.path.isfile(call):
+            with open(call, encoding="utf-8") as f:
+                txt = f.read()
+        c.ok("fakejdk" in txt, "JDK 未设时应从 JAVA_HOME（cygpath -u）转出 PCG_JDK 并透传：%r" % txt)
+        # cygpath -u 的结果是 POSIX 路径；Windows 风格 JAVA_HOME 不应原样丢给 build.sh
+        jdk_line = [ln for ln in txt.splitlines() if ln.startswith("jdk=")]
+        if jdk_line:
+            jdk_val = jdk_line[0][len("jdk="):]
+            c.ok("\\" not in jdk_val, "PCG_JDK 应是 cygpath -u 后的 POSIX 路径（不含反斜杠）：%r" % jdk_val)
+        c.ok("py=python" in txt, "PY 应透传给 build.sh：%r" % txt)
+        sdk_line = [ln for ln in txt.splitlines() if ln.startswith("sdk=")]
+        c.ok(sdk_line and "android_sdk" in sdk_line[0], "SDK 应透传给 build.sh：%r" % txt)
+        # [3/5] 的 tools/m0/build.sh 也要拿到 SDK（SDK_DIR 在 [3/5] 之前就初始化）
+        c.ok(os.path.isfile(logf), "stub m0/build.sh 应被调用并写日志")
+        if os.path.isfile(logf):
+            with open(logf, encoding="utf-8") as f:
+                log = f.read()
+            c.ok("sdk=/d/android_sdk" in log, "[3/5] 的 m0/build.sh 应收到 SDK=/d/android_sdk：%r" % log)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(os.path.dirname(logf), ignore_errors=True)

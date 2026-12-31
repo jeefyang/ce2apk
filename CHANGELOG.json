@@ -1,7 +1,17 @@
 {
-  "version": "0.8.6",
-  "versionCode": 8,
+  "version": "0.8.7",
+  "versionCode": 9,
   "releases": [
+    {
+      "version": "0.8.7",
+      "date": "2026-12-31",
+      "title": "手机端免编译器完整打包 + 越界写入四模式开关 + PC 桌面版发版同步",
+      "notes": [
+        "手机端 Patcher 原生支持完整打补丁：纯 Java 进程内 apksig v1/v2/v3 签名（兼容旧版 Android PKCS12 密钥）、免 javac/d8 微型 DynBoot DEX 合成、跨多 DEX 祖先链类级与方法级 final 清除、4 ABI 全量注入与 minSdk≥21 放宽",
+        "注入端设置页新增「越界写入模式」四态开关（严格拦截 / 钳制上限 / 低位截断 / 金山自由扩宽），覆盖单条修改、地址表、批量修改、冻结与步进器，XOR 自动安全回退",
+        "PC 桌面版构建（tools/pc-gui/build.sh）强制刷新 payload.dex，发版脚本（tools/release.sh）自动联动打包并同步 ce2apk-pc-gui-win64.zip，补齐 CI 属性测试 SDK 透传与全量属性测试"
+      ]
+    },
     {
       "version": "0.8.6",
       "date": "2026-12-31",

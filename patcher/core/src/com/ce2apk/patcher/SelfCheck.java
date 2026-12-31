@@ -6,15 +6,25 @@ import java.util.zip.*;
 import static com.ce2apk.patcher.ApkZip.*;
 
 final class SelfCheck {
-    static void verify(File apk, String lib, byte[] so, String parent, String[] originalAbis) throws IOException {
+    static void verify(File apk, Map<String, byte[]> libs, String targetBoot,
+                       String expectedParent, String[] originalAbis,
+                       String originalAppName, int minSdk) throws IOException {
         if (apk.length() > MAX_OUTPUT) throw new LimitExceeded();
+        if (libs == null || libs.isEmpty()) throw new IOException("no libraries");
         try (ZipFile zip = openChecked(apk)) {
             preflight(zip);
-            if (!library(so).equals(lib) || !supportsLibrary(originalAbis, lib)) throw new IOException("ABI");
+            for (Map.Entry<String, byte[]> libEntry : libs.entrySet()) {
+                if (!library(libEntry.getValue()).equals(libEntry.getKey())) throw new IOException("ABI");
+            }
+            if (!supportsLibraries(originalAbis, libs)) throw new IOException("ABI coverage");
+            if (originalAbis.length > 0 && libs.size() != originalAbis.length) throw new IOException("extra ABI");
+
             Axml xml = new Axml(read(zip, zip.getEntry(MANIFEST)));
-            if (!Patcher.BOOT.equals(xml.getApplicationName())) throw new IOException("manifest");
+            if (!targetBoot.equals(xml.getApplicationName())) throw new IOException("manifest");
+
             Set<String> names = new HashSet<>();
-            int count = 0, max = 0, boots = 0;
+            List<ZipEntry> dexEntries = new ArrayList<>();
+            int count = 0, max = 0, targetBoots = 0, baseBoots = 0;
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry e = entries.nextElement();
@@ -23,17 +33,36 @@ final class SelfCheck {
                 if (n < 0) continue;
                 count++;
                 max = Math.max(max, n);
-                Dex boot = Dex.find(read(zip, e), Patcher.BOOT);
-                if (boot != null) {
-                    boots++;
-                    if (!parent.equals(boot.parent)) throw new IOException("wrong Boot superclass");
+                dexEntries.add(e);
+                byte[] dexBytes = read(zip, e);
+
+                Dex target = Dex.find(dexBytes, targetBoot);
+                if (target != null) {
+                    targetBoots++;
+                    if (!expectedParent.equals(target.parent)) throw new IOException("wrong Boot superclass");
+                }
+                Dex base = Dex.find(dexBytes, Patcher.BOOT);
+                if (base != null) {
+                    baseBoots++;
                 }
             }
-            if (max != count || boots != 1) throw new IOException("dex");
-            ZipEntry entry = zip.getEntry(lib);
-            if (entry == null || entry.getMethod() != ZipEntry.STORED || !Arrays.equals(so, read(zip, entry)))
-                throw new IOException(lib);
+            if (max != count || targetBoots != 1 || baseBoots != 1) throw new IOException("dex");
+
+            if (!Patcher.isDefaultApp(originalAppName)) {
+                Patcher.ChainAnalysis chain = Patcher.analyzeAppChain(zip, dexEntries, originalAppName);
+                if (chain.hasFinal()) {
+                    throw new IOException("original Application or ancestor chain still has final class/method");
+                }
+            }
+
+            for (Map.Entry<String, byte[]> libEntry : libs.entrySet()) {
+                String libPath = libEntry.getKey();
+                ZipEntry entry = zip.getEntry(libPath);
+                if (entry == null || entry.getMethod() != ZipEntry.STORED
+                        || !Arrays.equals(libEntry.getValue(), read(zip, entry)))
+                    throw new IOException(libPath);
+            }
         }
-        Signer.verify(apk);
+        Signer.verify(apk, minSdk);
     }
 }

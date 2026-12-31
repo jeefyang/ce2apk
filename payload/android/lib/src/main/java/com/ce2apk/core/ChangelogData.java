@@ -8,10 +8,11 @@ public final class ChangelogData {
     private ChangelogData() {}
 
     /** 当前版本号（与 CHANGELOG.json 顶层 version 一致）。 */
-    public static final String VERSION = "0.8.6";
+    public static final String VERSION = "0.8.7";
 
     /** 全部版本号，从新到旧。 */
     public static final String[] VERSIONS = {
+            "0.8.7",
             "0.8.6",
             "0.8.4",
             "0.8.3",
@@ -25,6 +26,7 @@ public final class ChangelogData {
     /** 每个版本的发布日期（YYYY-MM-DD）。 */
     public static final String[] DATES = {
             "2026-12-31",
+            "2026-12-31",
             "2026-12-30",
             "2026-12-30",
             "2026-12-30",
@@ -36,6 +38,7 @@ public final class ChangelogData {
 
     /** 每个版本的标题。 */
     public static final String[] TITLES = {
+            "手机端免编译器完整打包 + 越界写入四模式开关 + PC 桌面版发版同步",
             "CE 级全量升级：XOR 加密扫描 / 模拟器双模式锁区 / 防搬家追址 / 组合与联合搜索 / 金手指与大端序",
             "修复扫描线程自身的误命中",
             "PC 全量打包器：多 ABI / 去 final / 动态全量 Boot",
@@ -48,6 +51,11 @@ public final class ChangelogData {
 
     /** NOTES[i] 为 VERSIONS[i] 的更新描述列表。 */
     public static final String[][] NOTES = {
+            {
+                    "手机端 Patcher 原生支持完整打补丁：纯 Java 进程内 apksig v1/v2/v3 签名（兼容旧版 Android PKCS12 密钥）、免 javac/d8 微型 DynBoot DEX 合成、跨多 DEX 祖先链类级与方法级 final 清除、4 ABI 全量注入与 minSdk≥21 放宽",
+                    "注入端设置页新增「越界写入模式」四态开关（严格拦截 / 钳制上限 / 低位截断 / 金山自由扩宽），覆盖单条修改、地址表、批量修改、冻结与步进器，XOR 自动安全回退",
+                    "PC 桌面版构建（tools/pc-gui/build.sh）强制刷新 payload.dex，发版脚本（tools/release.sh）自动联动打包并同步 ce2apk-pc-gui-win64.zip，补齐 CI 属性测试 SDK 透传与全量属性测试",
+            },
             {
                     "新增 XOR 加密数值扫描（自动反推密钥、明文读写与冻结）与精简/完全双模式扫描范围选择（一键掌机复古/中型主机/大型主机 + 13 种模拟器 RAM 特征与机种筛选），修复 maps 超 4096 行截断并将 HIT_LIMIT 提至 16M",
                     "新增地址搬家邻域指纹检测与自动重追（verifyAnchor/relocateByAnchor）、1 级指针扫描与绑定（优先扫描 .so 静态数据段）",
